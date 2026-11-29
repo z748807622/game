@@ -246,9 +246,11 @@ func (s *Server) serve(c *session.Conn, ip string) {
 		c.Send(protocol.EncodeReady(sid[:], false))
 	}
 
-	if cur != nil {
-		defer cur.Drop(c, curSlot)
-	}
+	defer func() {
+		if cur != nil {
+			cur.Drop(c, curSlot)
+		}
+	}()
 
 	go s.heartbeat(c)
 	limiter := &connLimiter{limit: s.cfg.RateLimit}
