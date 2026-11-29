@@ -97,6 +97,13 @@ async function dump(cdp, pages) {
     await evalIn(cdp, p2, setSecret('5678'));
     console.log('ok 双方锁定暗号');
 
+    // ---- 刷新页面：sessionStorage 恢复会话与暗号，回到同一房间
+    await cdp.send('Page.reload', {}, p2);
+    await waitFor(cdp, p2, "document.getElementById('statusText').textContent.startsWith('房间')", 'p2 刷新后回到房间', 15000);
+    await waitFor(cdp, p2, "!document.getElementById('cardPlay').classList.contains('hidden')", 'p2 房间界面恢复', 8000);
+    await waitFor(cdp, p2, "document.getElementById('roomCode').textContent === " + JSON.stringify(code), 'p2 房间码不变', 8000);
+    console.log('ok 刷新回到同一房间');
+
     // ---- 开局：房主先猜
     await waitFor(cdp, p1, "!document.getElementById('playBox').classList.contains('hidden')", 'p1 开局');
     await waitFor(cdp, p2, "!document.getElementById('playBox').classList.contains('hidden')", 'p2 开局');

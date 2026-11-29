@@ -74,9 +74,17 @@ setup --secret×2--> setup --start--> playing --judge(hits<4)--> playing
 - 普通断线：`RelayClient` 带 `sid + lastSeq` 重连，服务端补发；游戏层状态仍在内存里，不用重建。
 - 补发窗口不足：服务端发 `RESYNC`，客户端广播 `sync_req`，对手回 `sync` + `snapshot()`（回合、历史、胜负、就绪标记，**不含暗号**）。
 
+### 4. 刷新页面靠 sessionStorage 恢复
+
+- `RelayClient` 把 `sid + lastSeq + 房间码` 写进 `sessionStorage`（`resumeKey: 'bulls'`）；暗号作为本地 `extra` 一起保存，**仍然只在本机，永不上传**。
+- 刷新后自动发 `HELLO{RESUME}`；宽限期内服务端绑回原 slot，对端只看到 `PEER_OFFLINE → PEER_REJOIN`，不会 `PEER_LEAVE`。
+- 新页面的 `game` 是空的：`resumed` 后广播 `sync_req`，对手回 `sync` 快照（回合/历史/胜负/就绪），暗号从 `extra` 恢复，因此仍能继续判定。
+- 存档里的暗号带局号；`sync` 后发现局号不一致就作废，避免上一局的暗号误判新局。
+- 主动「离开房间」、被踢、宽限期超时或 `sessionStorage` 被禁用时不恢复；回大厅并把房间码预填到输入框。
+
 ## 已知限制（都是刻意的）
 
-1. **刷新页面 = 重新加入**：`sid` 和暗号都在内存里，刷新后是新会话、新 slot，本局作废，需重开。
+1. **刷新页面**：会自动回到原房间并恢复本局（`sessionStorage` + 自动 `RESUME`）；但暗号只在本机，清站点数据、禁用 `sessionStorage` 或宽限期超时后本局仍作废。
 2. **可作弊**：裁判的浏览器可以改判定结果；不解析业务消息就无法校验，这是本项目的前提。
 3. 没有计时、没有累计比分、没有 AI 对手。
 4. 第三人被锁定在门外，不提供观战。
@@ -85,13 +93,14 @@ setup --secret×2--> setup --start--> playing --judge(hits<4)--> playing
 
 ```bash
 node web/test/bulls-core.test.js     # 纯逻辑：校验 / hits / 状态机 / 快照
+node web/test/resume.test.js         # RelayClient 的 sessionStorage 刷新恢复（无需服务器）
 node web/test/bulls-e2e.test.js      # 真服务器 + 两个客户端打两局（需先起服务）
 node web/test/bulls-ui.test.js       # Chrome headless：手机 390×844 + 桌面 1440×900
 ```
 
-Makefile 里对应 `make test-js`（含内核用例）、`make e2e-game`、`make ui-game`。
+Makefile 里对应 `make test-js`（含内核与刷新恢复用例）、`make e2e-game`、`make ui-game`。
 
-UI 测试会检查：无页面异常、无横向溢出（`scrollWidth <= clientWidth`）、关键按钮高度 ≥44px、结算亮出双方暗号、再来一局后双方回到设暗号，并产出截图 `.tmp/bulls-mobile.png`、`.tmp/bulls-desktop.png`。
+UI 测试会检查：无页面异常、无横向溢出（`scrollWidth <= clientWidth`）、关键按钮高度 ≥44px、刷新页面后回到原房间、结算亮出双方暗号、再来一局后双方回到设暗号，并产出截图 `.tmp/bulls-mobile.png`、`.tmp/bulls-desktop.png`。
 
 Node 18 没有全局 `WebSocket`，测试用 [`web/test/ws-polyfill.js`](../web/test/ws-polyfill.js) 顶上（零依赖）；浏览器里当然用原生 `WebSocket`。
 

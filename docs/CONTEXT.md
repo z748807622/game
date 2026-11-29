@@ -21,10 +21,11 @@
 | 房间归属 | 一条连接 = 一个房间成员；转发帧不带 roomId，客户端无法伪造 |
 | 寻址 | slot（u16，房内单调递增、不复用），不暴露玩家 uid |
 | 并发 | 每房间一个 goroutine（actor）+ inbox；每连接读/写协程 + 256KB 字节配额队列；慢客户端直接断（1013） |
-| 可靠性 | 房间级 seq + 64KB 环形重放；重连带 sid+lastSeq 补发；窗口不足回 RESYNC 由游戏层全量同步 |
+| 可靠性 | 房间级 seq + 64KB 环形重放；重连带 sid+lastSeq 补发；窗口不足回 RESYNC 由游戏层全量同步；浏览器用 sessionStorage 刷新自动 RESUME |
 | 断线 | 宽限期 60s（可配）；期内只广播 PEER_OFFLINE，不广播 PEER_LEAVE；恢复广播 PEER_REJOIN |
 | 房间 | 4 位房间码（字母表去掉 0/O/1/I）；CREATE 显式建房，JOIN 只加入已存在房间（防幽灵房）；创建者为房主；lock/kick/房主转移 |
-| 会话 | READY 只在新会话下发；重连成功首帧直接是 RECONNECTED |
+| 会话 | READY 只在新会话下发；重连成功首帧直接是 RECONNECTED；刷新不主动离开时也用同一 sid 恢复 |
+| 刷新 | 页面把 sid+lastSeq+extra 存进 sessionStorage，下次加载自动 RESUME 回原 slot；LEAVE/被踢/4001/4002/4004/4005 清存档 |
 | 部署 | 单节点；前端可内嵌或交给 nginx（`-serve-web=false`）；反代后 `-trusted-proxies` 恢复真实 IP；RoomRegistry/Transport 留了拆分接口，暂不做 Gateway/RoomService |
 | 打飞机示例 | 主机权威 + 30Hz 模拟 + 15Hz 全量快照 + 30Hz 目标点；实时局带宽/写次数远高于桌游，容量单独压测 |
 
@@ -46,6 +47,7 @@ web/bulls.html / bulls.js / bulls-core.js   猜数字双人示例（移动端优
 web/plane.html / plane.js / plane-core.js / plane-net.js   打飞机 2–4 人合作示例（主机权威 + 二进制快照）
 web/config.js                 前端运行时配置（WS 地址；分离部署时改这里）
 web/test/{codec,e2e,ui}.test.js   向量对账、真进程 e2e、Chrome 真机 UI
+web/test/resume.test.js           RelayClient 的 sessionStorage 刷新恢复单测（无需服务器）
 web/test/{bulls-core,bulls-e2e,bulls-ui}.test.js  猜数字内核 / 双客户端 e2e / 手机+桌面 UI
 web/test/{plane-core,plane-net,plane-e2e,plane-ui}.test.js  打飞机内核 / 编解码 / 主机+队友 e2e / 手机+桌面 UI
 web/test/{cdp.js,ws-polyfill.js}  跨平台 CDP 辅助、Node 18 用的极简 WebSocket
@@ -111,4 +113,5 @@ go run ./cmd/server        # 或 make run；打开 http://localhost:8080
 - 别把 payload 再包一层中继消息（隧道会破坏 seq/重放语义）
 - 实时游戏所有消息要广播给全房（含自己/离线成员），否则 seq 跳号会让客户端误重连
 - u32 tick 用无符号差值比较（可能 > 2^31）；START/重连时重置基线
+- 刷新恢复只持久化协议会话（sid/lastSeq）和页面显式 `setExtra` 的本地状态；主机世界不会跟着刷新恢复
 - 房间码不存在时不自动建房，否则手滑输入会在服务端造出幽灵房

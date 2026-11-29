@@ -42,6 +42,7 @@ test-race:
 test-js:
 	node web/test/codec.test.js
 	node web/test/ws-url.test.js
+	node web/test/resume.test.js
 	node web/test/bulls-core.test.js
 	node web/test/plane-core.test.js
 	node web/test/plane-net.test.js

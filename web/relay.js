@@ -335,6 +335,63 @@
     return 'ws://127.0.0.1:8080/ws';
   }
 
+  // ------------------------------------------------------------ 刷新恢复
+  //
+  // 刷新页面会关掉 WebSocket；把会话写进 sessionStorage 后，新页面可以带
+  // sid + lastSeq 发 HELLO{RESUME}，服务端在宽限期内把新连接绑回原 slot。
+  // 只存协议会话，token / 房间密码不落盘；每个标签页独立，关标签页即失效。
+
+  var RESUME_PREFIX = 'relay.resume.';
+
+  function defaultStorage() {
+    try {
+      if (typeof sessionStorage !== 'undefined' && sessionStorage) return sessionStorage;
+    } catch (err) { /* 隐私模式/禁用：静默降级 */ }
+    return null;
+  }
+
+  function toHex(bytes) {
+    var out = '';
+    for (var i = 0; i < bytes.length; i++) {
+      out += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+    }
+    return out;
+  }
+
+  function fromHex(str) {
+    var out = new Uint8Array(str.length / 2);
+    for (var i = 0; i < out.length; i++) {
+      out[i] = parseInt(str.substring(i * 2, i * 2 + 2), 16);
+    }
+    return out;
+  }
+
+  function readSaved(resumeKey, storage) {
+    var store = storage || defaultStorage();
+    if (!store || !resumeKey) return null;
+    try {
+      var raw = store.getItem(RESUME_PREFIX + resumeKey);
+      if (!raw) return null;
+      var data = JSON.parse(raw);
+      if (!data || data.v !== 1) return null;
+      if (typeof data.sid !== 'string' || !/^[0-9a-f]{32}$/i.test(data.sid)) return null;
+      return {
+        sid: fromHex(data.sid),
+        lastSeq: (data.lastSeq || 0) >>> 0,
+        code: typeof data.code === 'string' && data.code ? data.code : null,
+        slot: (data.slot || 0) >>> 0,
+        extra: data.extra && typeof data.extra === 'object' ? data.extra : null
+      };
+    } catch (err) {
+      return null;
+    }
+  }
+
+  // 页面启动时判断要不要自动连接：true 表示上次离开时还在房间里。
+  function hasSavedSession(resumeKey, storage) {
+    return !!readSaved(resumeKey, storage);
+  }
+
   // ------------------------------------------------------------ 客户端
 
   function RelayClient(opts) {
@@ -357,6 +414,13 @@
     this.closedByUser = false;
     this.settle = null;
     this.lastPingAt = 0;
+    // 刷新恢复（可选）：resumeKey 指定 sessionStorage 的命名空间。
+    this.resumeKey = opts.resumeKey || '';
+    this.store = opts.storage || defaultStorage();
+    this.restored = false;
+    this.extra = null;
+    this.saveTimer = 0;
+    if (this.resumeKey) this.loadSaved();
   }
 
   RelayClient.prototype.on = function (ev, fn) {
@@ -431,6 +495,9 @@
     var fatal = ev.code === 4001 || ev.code === 4002 || ev.code === 4004 || ev.code === 4005;
     if (fatal) {
       this.joined = false;
+      this.sid = null;
+      this.restored = false;
+      this.clearSaved();
     }
     if (this.closedByUser || !this.autoReconnect || !this.joined || fatal) {
       this.emit('stopped', { code: ev.code });
@@ -461,7 +528,75 @@
     this.joined = true;
     this.lastSeq = m.seq;
     this.retry = 0;
+    this.scheduleSave();
     this.emit(kind, m);
+  };
+
+  // ------------------------------------------------------------ 刷新恢复
+
+  RelayClient.prototype.loadSaved = function () {
+    var saved = readSaved(this.resumeKey, this.store);
+    if (!saved) return;
+    this.sid = saved.sid;
+    this.lastSeq = saved.lastSeq;
+    this.code = saved.code;
+    this.slot = saved.slot;
+    this.extra = saved.extra;
+    this.joined = true;
+    this.restored = true;
+  };
+
+  RelayClient.prototype.saveState = function () {
+    if (!this.resumeKey || !this.store) return;
+    if (!this.joined || !this.sid || this.sid.length !== 16) return;
+    try {
+      this.store.setItem(RESUME_PREFIX + this.resumeKey, JSON.stringify({
+        v: 1,
+        sid: toHex(this.sid),
+        lastSeq: this.lastSeq >>> 0,
+        code: this.code || null,
+        slot: this.slot || 0,
+        extra: this.extra || null
+      }));
+    } catch (err) { /* 配额/隐私模式：静默降级 */ }
+  };
+
+  // 打飞机 15Hz 快照会频繁更新 lastSeq，500ms 节流避免拖慢渲染。
+  RelayClient.prototype.scheduleSave = function () {
+    if (!this.resumeKey || !this.store) return;
+    var self = this;
+    if (this.saveTimer) return;
+    this.saveTimer = setTimeout(function () {
+      self.saveTimer = 0;
+      self.saveState();
+    }, 500);
+  };
+
+  // 页面隐藏/卸载前调用：立刻落盘，避免刷新瞬间丢掉最新 lastSeq。
+  RelayClient.prototype.flushSave = function () {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = 0;
+    }
+    this.saveState();
+  };
+
+  RelayClient.prototype.clearSaved = function () {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = 0;
+    }
+    this.extra = null;
+    if (!this.store || !this.resumeKey) return;
+    try {
+      this.store.removeItem(RESUME_PREFIX + this.resumeKey);
+    } catch (err) { /* ignore */ }
+  };
+
+  // 页面可以把本地状态（例如猜数字的暗号）并进同一份存档。
+  RelayClient.prototype.setExtra = function (extra) {
+    this.extra = extra && typeof extra === 'object' ? extra : null;
+    this.scheduleSave();
   };
 
   RelayClient.prototype.onFrame = function (data) {
@@ -544,6 +679,7 @@
           return;
         }
         if (msg.seq > this.lastSeq) this.lastSeq = msg.seq;
+        this.scheduleSave();
         this.emit('relay', msg);
         break;
       }
@@ -615,6 +751,10 @@
     this.members = [];
     this.slot = 0;
     this.code = null;
+    // 保留 sid：离房不断连接，之后在同一连接上 CREATE/JOIN 仍用这个会话。
+    this.lastSeq = 0;
+    this.restored = false;
+    this.clearSaved();
   };
 
   RelayClient.prototype.lock = function (v) {
@@ -626,6 +766,8 @@
   };
 
   RelayClient.prototype.close = function () {
+    // 刷新/关页前把最新会话落盘；显式离开已经 clearSaved，这里不会写回。
+    this.flushSave();
     this.closedByUser = true;
     if (this.ws) this.ws.close(1000, 'bye');
   };
@@ -654,6 +796,7 @@
     decodePeerJoin: decodePeerJoin,
     decodeError: decodeError,
     wsURL: wsURL,
+    hasSavedSession: hasSavedSession,
     utf8: utf8,
     fromUtf8: fromUtf8
   };

@@ -621,9 +621,12 @@ LOBBY ──房主 START──▶ PLAYING ──全员命尽 / 15 波通关─�
 
 ### 10.5 刷新页面
 
-- `sid` 只在内存里，刷新 = 新会话、新 slot；旧 slot 在宽限期内仍占位，房间可能短暂满员/锁房。
-- v1 明确：**刷新 = 本局作废，重新加入**（与猜数字一致）。
-- M2 可选：`sessionStorage` 存 `sid + 最近一帧快照`，刷新后尝试 `RESUME` 并恢复画面；世界由主机快照续上。
+- 浏览器把协议会话写进 `sessionStorage`（每个标签页独立）：`sid` + `lastSeq` + 房间码；关标签页即失效。
+- 刷新后 `web/relay.js` 自动带 `HELLO{RESUME}` 重连；宽限期内服务端 `Room.Resume` 把新连接绑回原 slot，队友只看到 `PEER_OFFLINE → PEER_REJOIN`，不会看到 `PEER_LEAVE`，也不会再因 `ROOM_LOCKED` 被挡在门外。
+- 队友（非主机）刷新：主机世界继续跑，补发/下一帧全量快照恢复画面，slot 不变。
+- 主机刷新：主机世界只在内存里，无法恢复。主机回到房间大厅（仍是房主），可重新开局；其他人保持「等待主机…」直到新 `START`。世界迁移不在 v1。
+- 主动「离开房间」/被踢/`sessionStorage` 被禁用：不自动恢复。宽限期超时、服务端重启或房间已销毁时回大厅，房间码预填到输入框，提示重新加入。
+- 实现见 [web/relay.js](../web/relay.js) 的 `resumeKey` / `setExtra` / `flushSave` / `hasSavedSession`。
 
 ### 10.6 其他异常
 
@@ -631,7 +634,7 @@ LOBBY ──房主 START──▶ PLAYING ──全员命尽 / 15 波通关─�
 |---|---|---|
 | `BAD_TARGET` | targets 里有刚离开的成员（竞态） | 丢这一帧，不重连；刷新成员列表后下一帧正常 |
 | 1013 慢消费者 | 发送队列 256KB 溢出 | 自动重连 + 全量快照恢复；必要时降低画质/帧率 |
-| 4004 会话失效 | 宽限期超时 / 被踢 / 被新连接替换 | 回大厅，提示重新加入 |
+| 4004 会话失效 | 宽限期超时 / 被踢 / 被新连接替换 | 清 `sessionStorage`，回大厅并预填房间码 |
 | 4005 服务端退出 | 进程关闭 | 回大厅，提示稍后重试 |
 | 4006 限流 | 入站超过 200 帧/s | 退避；正常游戏不会触发（本端 30–45 帧/s） |
 | `ROOM_LOCKED` | 第 5 人 / 对局中 | 提示等下一局 |
@@ -706,6 +709,7 @@ Chrome headless + [web/test/cdp.js](../web/test/cdp.js)，手机 390×844 + 桌�
 - 移动端触摸：`pointerdown` 远处，断言飞机按速度上限移动；`pointerup` 后仍飞到目标点再停。
 - HUD：分数/波次/命数可见；Boss 波显示血条。
 - 无页面异常、无横向溢出（`scrollWidth <= clientWidth`）、关键按钮 ≥44px。
+- 刷新页面：`Page.reload` 后自动回到同一 slot，`phase` 恢复为 `playing` 且快照继续；主机端仍看到 2 个在线成员。
 - 截图 `.tmp/plane-mobile.png`、`.tmp/plane-desktop.png`。
 - 提供一个只读调试钩子 `window.__planeDebug`（`selfPos()`、`snapshotCount()`、`phase()`），供测试断言，不暴露可变状态。
 
@@ -843,7 +847,7 @@ go run ./cmd/server          # 或 make run
 - 更细的弹幕和 Boss 阶段、连击/个人分。
 - 插值/校正继续调优；必要时加输入历史/回滚。
 - 移动端手指偏移/虚拟摇杆；键盘可选项。
-- `sessionStorage` 刷新恢复（sid + 最近快照）。
+- `sessionStorage` 刷新恢复（已交付：`sid + lastSeq` + 自动 `RESUME`；主机世界仍不迁移）。
 
 ### M3 PvP
 
@@ -866,7 +870,7 @@ go run ./cmd/server          # 或 make run
 | 风险 | 影响 | 缓解 |
 |---|---|---|
 | 主机切后台 | 全场暂停 | 显式暂停 + 队友 600ms 饥饿遮罩；提示房主保持页面可见 |
-| 刷新页面 | 本局作废 | v1 接受；M2 `sessionStorage` 恢复 |
+| 刷新页面 | 主机世界丢失；非主机可续 | `sessionStorage` 自动 `RESUME`；主机回大厅重开，队友等待新 `START` |
 | 主机可作弊 | 改分/改血 | 项目既定边界；不做竞技/付费 |
 | 预测/判定误差 | 擦弹被判定命中 | 4px 判定半径 + 软校正；M2 输入历史/回滚 |
 | 手指遮挡飞机 | 移动端手感 | M1 接受「落后于手指」；M2 偏移/摇杆 |

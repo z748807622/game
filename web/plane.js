@@ -23,6 +23,7 @@
 
   var client = null;
   var pendingConnect = null;
+  var RESUME_KEY = 'plane';       // sessionStorage 命名空间：刷新后自动 RESUME
   var phase = 'lobby';            // lobby | playing | over
   var config = null;              // START：{seed, mode, maxWave, players:[{slot,color}]}
   var colorOf = {};
@@ -166,7 +167,8 @@
       client = new R.RelayClient({
         url: R.wsURL(),
         token: ($('token').value || '').trim() || 'dev-token',
-        autoReconnect: true
+        autoReconnect: true,
+        resumeKey: RESUME_KEY
       });
       wire(client);
     }
@@ -199,6 +201,7 @@
     });
     c.on('resumed', function (m) {
       if (client !== c) return;
+      enterRoom('resume', '已回到房间 ' + m.code);
       onResumed(m);
     });
     c.on('peerJoin', function (p) {
@@ -281,8 +284,10 @@
     });
     c.on('stopped', function () {
       if (client !== c) return;
+      var code = client.code;
       status('已断开', 'bad');
       leaveToLobby();
+      if (code) $('code').value = code; // 会话过期后方便一键重新加入
       toast('连接已断开，请重新进入房间', 'bad');
     });
   }
@@ -290,8 +295,10 @@
   // ------------------------------------------------------------ 房间
 
   function enterRoom(kind, text) {
-    if (kind === 'fresh') resetClientRound();
-    roundHostSlot = 0;
+    if (kind === 'fresh') {
+      resetClientRound();
+      roundHostSlot = 0;
+    }
     document.body.classList.add('in-room');
     show('lobbyCard', false);
     show('roomWrap', true);
@@ -1537,6 +1544,13 @@
     }
   });
 
+  // beforeunload 在移动端可能不触发；pagehide 再兜一次落盘。
+  window.addEventListener('pagehide', function () {
+    if (client) {
+      try { client.flushSave(); } catch (e) { /* ignore */ }
+    }
+  });
+
   // 30Hz 发目标点；主机不给自己发（本地直接 setAim）。
   setInterval(function () {
     if (!joined() || isHost() || phase !== 'playing') return;
@@ -1597,4 +1611,9 @@
 
   initStars();
   status('未连接', '');
+
+  // 上次进入房间后没有主动离开：自动带 sid 恢复（宽限期内服务端绑回原 slot）。
+  if (R.hasSavedSession(RESUME_KEY)) {
+    ensureClient().catch(function () { /* stopped 回调已回大厅 */ });
+  }
 })();

@@ -245,6 +245,7 @@
   var $ = function (id) { return document.getElementById(id); };
 
   var client = null;
+  var RESUME_KEY = 'relay-demo'; // sessionStorage 命名空间：刷新后自动 RESUME
   var privateTo = null;
   var locked = false;
 
@@ -429,29 +430,43 @@
     c.on('resync', function () { sys('补发窗口不足，需要游戏层重新同步快照'); });
     c.on('gap', function (g) { sys('序号空洞（期望 ' + g.expected + '，收到 ' + g.got + '），正在重连补发…'); });
     c.on('reconnecting', function () { setStatus('重连中…', 'warn'); });
-    c.on('stopped', function () { setStatus('已断开', 'bad'); resetRoomUI(); });
+    c.on('stopped', function () {
+      client = null;
+      $('btnDisconnect').disabled = true;
+      setStatus('已断开', 'bad');
+      resetRoomUI();
+    });
     c.on('close', function () { if (client) setStatus('连接关闭', 'bad'); });
     c.on('tx', function (f) { addLog('out', f); });
     c.on('frame', function (f) { addLog('in', f); });
   }
 
-  $('btnConnect').onclick = function () {
+  function connectDemo() {
     if (client) return;
-    client = new R.RelayClient({ url: R.wsURL(), token: $('token').value.trim() || 'dev' });
+    client = new R.RelayClient({
+      url: R.wsURL(),
+      token: $('token').value.trim() || 'dev',
+      resumeKey: RESUME_KEY
+    });
     wireHandlers(client);
     setStatus('连接中…', 'warn');
     client.connect().then(function () {
       $('btnDisconnect').disabled = false;
     }).catch(function (err) {
       sys('连接失败：' + err.message);
+      if (client && !client.joined) client = null; // 没进过房：允许重新点连接
       setStatus('未连接', 'bad');
-      client = null;
     });
-  };
+  }
+
+  $('btnConnect').onclick = function () { connectDemo(); };
 
   $('btnDisconnect').onclick = function () {
     if (!client) return;
-    client.close();
+    try {
+      if (client.joined) client.leave(); // 主动离开：清掉刷新恢复存档
+      client.close();
+    } catch (e) { /* ignore */ }
     client = null;
     setStatus('未连接', '');
     hint('—');
@@ -507,8 +522,18 @@
     if (client) client.close();
   });
 
+  // beforeunload 在移动端可能不触发；pagehide 再兜一次落盘。
+  window.addEventListener('pagehide', function () {
+    if (client) {
+      try { client.flushSave(); } catch (e) { /* ignore */ }
+    }
+  });
+
   resetRoomUI();
   setStatus('未连接', '');
+
+  // 上次进入房间后没主动断开：自动带 sid 恢复。
+  if (R.hasSavedSession(RESUME_KEY)) connectDemo();
 })();
 </script>
 </body>

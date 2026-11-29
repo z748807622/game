@@ -11,11 +11,13 @@
 
   var client = null;
   var pendingConnect = null;
+  var RESUME_KEY = 'bulls'; // sessionStorage 命名空间：刷新后自动 RESUME
   var game = B.newGame({});
   var mySecret = '';        // 只存在本机，永不上传
   var opponentSecret = '';  // 胜负揭晓后才会有值
   var pending = false;      // 已发出猜测，等对手判定
   var lockedSecret = false; // 本轮暗号已锁定
+  var secretRound = 0;      // 暗号对应的局号（刷新恢复时校验）
   var peeking = false;      // 是否明文显示自己的暗号
   var revealedSent = false; // 结算后是否已公开自己的暗号
   var roomLocked = false;
@@ -320,12 +322,14 @@
     mySecret = '';
     opponentSecret = '';
     lockedSecret = false;
+    secretRound = 0;
     pending = false;
     peeking = false;
     revealedSent = false;
     $('secretInput').value = '';
     $('secretInput').disabled = false;
     $('guessInput').value = '';
+    if (client) client.setExtra(null); // 旧暗号不再随刷新恢复
   }
 
   // 结算后双方各公开一次自己的暗号，这样两边都能看到完整答案。
@@ -467,6 +471,13 @@
   function onSyncMsg(msg) {
     var r = B.restore(game, msg.state);
     if (!r.ok) return;
+    // 刷新恢复时，存档里的暗号可能属于上一局：局号不一致就作废。
+    if (mySecret && secretRound && r.state.round !== secretRound) {
+      mySecret = '';
+      lockedSecret = false;
+      secretRound = 0;
+      if (client) client.setExtra(null);
+    }
     if (r.state.phase === B.PHASE.PLAYING && !mySecret) {
       toast('局面已同步，但你的暗号不在本机，请让房主开下一局', 'bad');
       return;
@@ -511,6 +522,16 @@
     c.on('created', function (m) { enterRoom('房间已创建：' + m.code); });
     c.on('joined', function (m) { enterRoom('已加入房间 ' + m.code); });
     c.on('resumed', function (m) {
+      // 刷新后本地 mySecret 是空的；从存档恢复，才能继续给对手判定。
+      var extra = c.extra || {};
+      if (!mySecret && extra.mySecret) {
+        var v = B.check(extra.mySecret);
+        if (v.ok) {
+          mySecret = v.value;
+          lockedSecret = true;
+          secretRound = Number(extra.round) || 0;
+        }
+      }
       enterRoom('已回到房间 ' + m.code);
       requestSync();
     });
@@ -571,8 +592,10 @@
     c.on('reconnecting', function () { status('重连中…', 'warn'); });
     c.on('close', function () { status('连接关闭', 'bad'); });
     c.on('stopped', function () {
+      var code = client && client.code;
       status('已断开', 'bad');
       leaveToLobby();
+      if (code) $('code').value = code;
       toast('连接已断开，请重新进入房间', 'bad');
     });
   }
@@ -582,7 +605,8 @@
     if (!client) {
       client = new R.RelayClient({
         url: R.wsURL(),
-        token: ($('token').value || '').trim() || 'dev-token'
+        token: ($('token').value || '').trim() || 'dev-token',
+        resumeKey: RESUME_KEY
       });
       wire(client);
     }
@@ -658,6 +682,8 @@
     if (!v.ok) return hint($('secretHint'), v.msg, 'bad');
     mySecret = v.value;
     lockedSecret = true;
+    secretRound = game.round;
+    if (client) client.setExtra({ mySecret: mySecret, round: secretRound });
     broadcast({ t: 'secret', round: game.round });
     var r = B.applySecret(game, { t: 'secret', from: slots().selfSlot, round: game.round });
     if (r.ok) game = r.state;
@@ -722,6 +748,18 @@
     if (client) client.close();
   });
 
+  // beforeunload 在移动端可能不触发；pagehide 再兜一次落盘。
+  window.addEventListener('pagehide', function () {
+    if (client) {
+      try { client.flushSave(); } catch (e) { /* ignore */ }
+    }
+  });
+
   render();
   status('未连接', '');
+
+  // 上次进入房间后没有主动离开：自动带 sid 恢复。
+  if (R.hasSavedSession(RESUME_KEY)) {
+    ensureClient().catch(function () { /* stopped 回调已回大厅 */ });
+  }
 })();

@@ -160,6 +160,18 @@ async function debug(cdp, sid, expr) {
     await screenshot(cdp, p1, path.join(OUT_DIR, 'plane-desktop.png'));
     console.log('ok 截图与布局');
 
+    // ---- 刷新页面：sessionStorage 恢复同一 slot，对局继续
+    const slotBeforeReload = await debug(cdp, p2, 'info().slot');
+    await cdp.send('Page.reload', {}, p2);
+    await waitFor(cdp, p2, "window.__planeDebug && window.__planeDebug.info().joined === true", 'p2 刷新后回到房间', 15000);
+    await waitFor(cdp, p2, "window.__planeDebug.info().slot === " + slotBeforeReload, 'p2 槽位不变', 5000);
+    await waitFor(cdp, p2, "window.__planeDebug.phase() === 'playing'", 'p2 恢复对局', 8000);
+    const snapsAfterReload = await debug(cdp, p2, 'snapshotCount()');
+    await waitFor(cdp, p2, "window.__planeDebug.snapshotCount() > " + snapsAfterReload, 'p2 继续收到快照', 8000);
+    await waitFor(cdp, p1, "document.querySelectorAll('#members li').length === 2", 'p1 仍看到 2 人', 8000);
+    await waitFor(cdp, p1, "document.querySelectorAll('#members li .mdot.off').length === 0", 'p1 看到 p2 在线', 8000);
+    console.log('ok 刷新恢复同一 slot，对局继续');
+
     if (cdp.exceptions.length) {
       throw new Error('页面异常: ' + JSON.stringify(cdp.exceptions));
     }
