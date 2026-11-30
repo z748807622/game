@@ -116,7 +116,8 @@ RELAY{targets=[1],  payload}    → 自己也能收到回显（房主做权威�
 const c = new Relay.RelayClient({
   url: 'ws://localhost:8080/ws',
   token: 'dev-token',
-  autoReconnect: true        // 默认 true
+  autoReconnect: true,       // 默认 true
+  resumeKey: 'my-page'       // 可选：开启 sessionStorage 刷新恢复
 });
 
 c.on('created', (room) => console.log('房间码', room.code));  // room: {code, slot, host, seq, members}
@@ -135,6 +136,8 @@ c.close();
 ```
 
 方法：`connect / create / join / relay / relayBytes / leave / lock / kick / close`，属性：`sid / code / slot / host / seq / joined / members / lastSeq`。
+
+**刷新恢复（可选）**：传 `resumeKey` 后，客户端把 `{sid, lastSeq, code, slot, extra}` 写进 `sessionStorage`（键为 `relay.resume.<resumeKey>`）。页面下次加载时先 `Relay.hasSavedSession(key)` 判断，再用同一个 `resumeKey` 构造 client 并 `connect()`；`onopen` 会自动发 `HELLO{RESUME}`，服务端在宽限期内把新连接绑回原 slot。构造函数还接受 `storage`（Node 测试注入，默认 `sessionStorage`）。相关方法：`loadSaved / saveState / scheduleSave / flushSave / clearSaved / setExtra`。`close()` 会先 `flushSave()`（刷新/关页）；`leave()`、`clearSaved()` 以及 4001/4002/4004/4005 会清空存档。`extra` 用于保存页面自己的本地状态（例如猜数字的暗号），不会上传到服务端。
 
 事件：
 
