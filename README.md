@@ -5,6 +5,25 @@
 
 ![demo](docs/demo.png)
 
+## 在线体验
+
+<p align="center">
+  <img src="docs/qrcode.png" width="200" alt="扫码打开 https://blobfish.cn">
+  <br>
+  <sub>手机扫码直接打开 https://blobfish.cn</sub>
+</p>
+
+已部署在 **<https://blobfish.cn>**（nginx 静态站 + 同域 `/ws` 反代，即 [部署指南](docs/deploy.md) 里的拓扑 A）：
+
+| 入口 | 链接 |
+|------|------|
+| 示例菜单 | <https://blobfish.cn/> |
+| 中继 Demo | <https://blobfish.cn/relay.html> |
+| 猜数字 | <https://blobfish.cn/bulls.html> |
+| 打飞机 | <https://blobfish.cn/plane.html> |
+
+两个人各开一页就能建房开玩。这是开发态部署：`DevVerifier` 不校验 token、房间只存在内存里，仅供演示，别放真实业务数据。
+
 | 文档 | 内容 |
 |------|------|
 | [设计文档](docs/room-relay-design.md) | 架构、房间模型、并发与背压、容量指标、实施计划 |

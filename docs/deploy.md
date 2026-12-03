@@ -24,6 +24,12 @@ nginx 同时托管静态页并反代 WebSocket。页面按同源规则连接 `ws
 前端在 `web/config.js` 里写明后端地址；后端只要能收到 `Upgrade` 即可。
 浏览器 WebSocket 不受 CORS 限制，`CheckOrigin` 当前放行所有来源。
 
+线上实例：<https://blobfish.cn> 跑的就是拓扑 A——nginx 托管 `dist/web` 并把 `/ws` 反代到本机 Go 进程，页面全走同源 `wss://blobfish.cn/ws`，前端零配置。健康检查可直接验证：
+
+```bash
+curl -s https://blobfish.cn/healthz   # {"ok":true,"rooms":0}
+```
+
 ## 2. 构建产物
 
 ```bash
