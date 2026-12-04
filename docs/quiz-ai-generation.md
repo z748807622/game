@@ -11,7 +11,7 @@
 
 接入 AI 后希望达到：
 
-- 房主输入任意分类，后端实时生成 10 道可玩的单选题；
+- 房主输入任意分类，后端按设置题数（5–10）实时生成可玩的单选题，并多生成 5 道备用题；
 - 题目结构、选项数量、答案字段与现有 `Question` DTO 完全一致；
 - 不改变现有 `/api/quiz/questions` 请求/响应契约；
 - 不改变 `quiz.*` 中继协议，前端不需要感知生成过程；
@@ -124,7 +124,7 @@ JSON 结构必须是：
 | 字段 | 说明 |
 |------|------|
 | `category` | 房主输入的分类，trim 后最长 200 字符 |
-| `count` | 固定为 10；5 道用于本局，5 道用于错题作废补题 |
+| `count` | 按房主设置题数 + 5 道备用题，最多 15；例如 5 题局请求 10 道、10 题局请求 15 道 |
 | `difficulty` | `easy` / `medium` / `hard` / `mixed`，默认 `medium` |
 | `language` | `zh-CN` |
 | `avoid` | 最近 10–20 道题干，用于避免连续重复 |
@@ -191,7 +191,7 @@ Content-Type: application/json
 | `response_format` | `{"type":"json_object"}` | 强制合法 JSON |
 | `thinking` | `{"type":"disabled"}` | 出题不需要长推理，降低延迟和费用 |
 | `temperature` | `0.7` | 保持题目多样性；非思考模式下生效 |
-| `max_tokens` | `8000` | 防止 10 道题 + 解析被截断 |
+| `max_tokens` | `8000` | 防止 10–15 道题 + 解析被截断 |
 | `stream` | `false` | 后端一次拿完整 JSON，逻辑更简单 |
 
 注意事项：
@@ -241,7 +241,7 @@ type HybridProvider struct {
 ### 6.3 Questions 流程
 
 ```text
-1. 校验 category 非空、count 在 1–10 之间
+1. 校验 category 非空、count 在 1–15 之间
 2. 取该分类最近题干作为 avoid
 3. 获取并发信号量
 4. 调 DeepSeek Chat Completions（JSON 模式）
@@ -318,7 +318,7 @@ type HybridProvider struct {
 | AI 成功 | 返回 AI 题 |
 | AI 失败 + 分类在固定题库 | 返回固定题库题目，记录 fallback |
 | AI 失败 + 自定义分类 | 返回 503，提示"AI 出题暂时不可用，请稍后重试" |
-| AI 返回不足 10 题 | 先重试，仍不足则兜底 |
+| AI 返回不足请求题数 | 先重试，仍不足则兜底 |
 
 不要对自定义分类静默返回不相关的固定题。
 
@@ -345,8 +345,8 @@ QUIZ_AI_TIMEOUT=60s
 # 全局并发上限
 QUIZ_AI_MAX_CONCURRENCY=8
 
-# 单次最多生成题数
-QUIZ_AI_MAX_COUNT=10
+# 单次最多生成题数（10 题局 + 5 道备用题）
+QUIZ_AI_MAX_COUNT=15
 ```
 
 另有服务端参数 `-quiz-interval`（默认 `20s`）控制每 IP 两次出题请求的最小间隔。
@@ -430,7 +430,7 @@ level=WARN msg="quiz ai connectivity failed" err="models status 401: ..." note="
 
 - 每 IP 20 秒最多 1 次生成（`-quiz-interval`，默认 20s）；
 - 全局并发信号量（默认 8，`QUIZ_AI_MAX_CONCURRENCY`）；
-- `count` 上限 10（`QUIZ_AI_MAX_COUNT`）；
+- `count` 上限 15（`QUIZ_AI_MAX_COUNT`，10 题局 + 5 道备用题）；
 - 同分类/同 excludeIds 并发请求合并；
 - 成功/失败日志和 token 统计；
 - 固定题库兜底，避免 AI 故障导致完全不可玩。
@@ -505,7 +505,7 @@ AI 出题最大的风险是答案错误。对计分游戏，错题比没题更�
 
 | 用例 | 断言 |
 |------|------|
-| 正常 10 题 | 返回 10 题，字段完整，选项被重新洗牌 |
+| 正常请求数量 | 返回请求题数，字段完整，选项被重新洗牌 |
 | 请求参数 | `model`、`response_format`、`thinking.type` 正确 |
 | 非法 JSON | 重试后走 fallback |
 | 空 content | 重试 |
@@ -528,16 +528,16 @@ DEEPSEEK_API_KEY=sk-... QUIZ_AI_ENABLED=true go run ./cmd/server
 
 1. 创建房间；
 2. 输入自定义分类（如「唐诗」）；
-3. 点「确认分类」，观察生成耗时和 10 道题；
-4. 完整玩 5 题；
+3. 点「确认分类」，观察生成耗时和返回题数；
+4. 按房主设置的题数完整玩一局；
 5. 点「再来一局」，重新设置分类，确认不会复用旧题；
 6. 断网/错误 Key 场景确认 fallback 或错误提示。
 
 ### 11.3 验收标准
 
 - 未配置 API Key 时，`go test ./...` 与现有行为完全一致；
-- 配置 Key 后，`/api/quiz/questions` 返回 10 道结构合法的题；
-- 前端无需改协议即可完成 5 题对局；
+- 配置 Key 后，`/api/quiz/questions` 返回请求数量（最多 15）的结构合法题；
+- 前端无需改协议即可完成 5–10 题对局；
 - AI 失败时已知分类能回退固定题库；
 - 日志能看到模型、耗时、token 用量、是否 fallback；
 - 不存在把 Key 写入前端或日志的情况。
@@ -575,7 +575,7 @@ DEEPSEEK_API_KEY=sk-... QUIZ_AI_ENABLED=true go run ./cmd/server
 | 配置 | `server.Config.QuizAI` + `cmd/server` 环境变量 |
 | Provider | `NewProvider` 根据开关返回 `FixedProvider` 或 `HybridProvider` |
 | AI 调用 | `POST {baseURL}/chat/completions`，JSON mode，thinking disabled |
-| 校验 | 10 题、4 选项、唯一答案、长度、重复题干/选项、禁用题型 |
+| 校验 | 请求题数、4 选项、唯一答案、长度、重复题干/选项、禁用题型 |
 | 规范化 | 服务端洗牌、重算 answer、`ai-<hash>` 稳定 ID、覆盖 category |
 | 去重 | 批次内重复检测、`excludeIds` 过滤、最近题干 avoid |
 | 容错 | 一次修复重试，429/5xx 重试，缓存兜底，固定题库兜底 |
@@ -598,7 +598,7 @@ DEEPSEEK_API_KEY=sk-... QUIZ_AI_ENABLED=true go run ./cmd/server
 | 模型 | `deepseek-flash` | 快、便宜，出题质量足够；pro 作为备选 |
 | 思考模式 | 关闭 | 降低延迟和费用 |
 | 输出格式 | JSON Object + 服务端校验 | JSON 模式只保证语法，不保证 schema |
-| 生成数量 | 10 道 | 5 道本局 + 5 道错题补题 |
+| 生成数量 | 10–15 道 | 按房主设置题数 + 5 道备用题 |
 | 选项顺序 | 服务端洗牌 | 避免模型位置偏差 |
 | 失败策略 | 固定题库兜底 | 保证游戏可玩 |
 | ID | 内容哈希 | 稳定、可去重、可传 `excludeIds` |

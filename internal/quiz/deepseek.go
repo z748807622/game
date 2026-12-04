@@ -24,6 +24,7 @@ const (
 	aiDefaultModel        = "deepseek-flash"
 	aiDefaultURL          = "https://api.deepseek.com"
 	aiDefaultCount        = 10
+	aiDefaultMaxCount     = 15
 	aiMaxCacheItems       = 128
 	aiMaxRecentCategories = 128
 	aiRecentLimit         = 100
@@ -56,7 +57,7 @@ func (c *AIConfig) normalize() {
 		c.MaxConcurrency = 8
 	}
 	if c.MaxCount <= 0 {
-		c.MaxCount = aiDefaultCount
+		c.MaxCount = aiDefaultMaxCount
 	}
 	if c.MaxCount > 20 {
 		c.MaxCount = 20

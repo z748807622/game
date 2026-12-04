@@ -324,3 +324,14 @@ func TestFilterExcluded(t *testing.T) {
 		t.Fatal("source questions mutated")
 	}
 }
+
+func TestAIConfigDefaults(t *testing.T) {
+	cfg := AIConfig{}
+	cfg.normalize()
+	if cfg.MaxCount != 15 {
+		t.Fatalf("MaxCount = %d, want 15", cfg.MaxCount)
+	}
+	if cfg.Model != "deepseek-flash" {
+		t.Fatalf("Model = %q", cfg.Model)
+	}
+}

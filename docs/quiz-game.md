@@ -7,23 +7,26 @@
 ## 1. 开局流程
 
 ```
-房主输入/选择分类
-  → 房主点「确认分类」：先调 POST /api/quiz/questions 预取 10 题
-     （配置 QUIZ_AI_ENABLED 时由 DeepSeek 生成，否则用固定题库）
+房主在大厅设置题目数量（5–10）和每题时间（10–30 秒）
+  → 房主输入/选择分类，点「确认分类」：调 POST /api/quiz/questions 预取题目
+     （按设置题数 + 备用题生成；配置 QUIZ_AI_ENABLED 时由 DeepSeek 生成，否则用固定题库）
   → 房主广播 quiz.category
   → 玩家点「准备」/取消，广播 quiz.ready
   → 房主广播 quiz.ready_state
   → 所有在线非房主玩家准备后，房主可开始
   → 房主广播 quiz.start + quiz.question
-  → 每题 10 秒，剩余 3 秒广播 quiz.warning
+  → 题干出现后 0.8 秒显示选项，选项出现后开始本题计时
+  → 每题 10–30 秒，剩余 3 秒广播 quiz.warning
   → 全员回应 / 超时 / 全员错题 800ms 后，房主广播 quiz.reveal
-  → 3 秒后下一题；5 道有效题后 quiz.end
+  → 3 秒后下一题；达到设置的 5–10 道有效题后 quiz.end
   → 房主点「再来一局」：清空分类和准备状态，必须重新确认分类才能开始
 ```
 
 - 房主默认已准备；1 人局确认分类后即可开始。
 - 准备只统计在线玩家；离线不阻塞开始，重连后需重新准备。
+- 修改题目数量或作答时间会 `lobbyRev+1` 并清空所有准备状态；设置在再来一局/房主刷新后保留。
 - 更换分类会 `lobbyRev+1` 并清空所有准备状态。
+- 题干出现后 0.8 秒内不显示选项，宿主会拒绝过早的答题消息（`too_early`）。
 - 结算后「再来一局」同样回到空分类大厅，不能沿用上一局分类直接开始。
 - 中途加入当前题观战，下一题参与。
 
@@ -43,7 +46,7 @@
 
 - 点「错题」后再点任意选项：以 `quiz.answer` 为准，自动清除错题票并正常计分。
 - 全员在线参与者都点错题且无人答题 → 800ms 待作废；期间有人点选项/取消错题会中止；800ms 后仍全员错题才作废换题。
-- 作废题公布答案/解析，不计分、不占 5 题、不改变连对。
+- 作废题公布答案/解析，不计分、不占有效题数、不改变连对。
 - 单人局同样有 800ms 反悔窗口。
 
 ## 4. 后端 API
@@ -91,7 +94,7 @@ Content-Type: application/json
 - `count` 默认 8，范围 1–20；不足时返回可用全部并给 `remaining`。
 - `excludeIds` 去重排除；`room` 可选，为后续持久化预留。
 - 分类匹配：trim → 精确 → 别名/包含；未命中返回 404 与建议分类。
-- 配置 `QUIZ_AI_ENABLED=true` 且提供 `DEEPSEEK_API_KEY` 时，返回 AI 生成的 10 道题；AI 失败时已知分类回退固定题库，自定义分类返回 503。
+- 配置 `QUIZ_AI_ENABLED=true` 且提供 `DEEPSEEK_API_KEY` 时，按请求数量（最多 15 道）返回 AI 题；AI 失败时已知分类回退固定题库，自定义分类返回 503。
 - AI 模式分类列表带 `source: "ai"`，前端显示「AI」；固定题库仍作为兜底。
 - 自定义分类最长 200 个字符（按 Unicode 字符计）。
 - `POST /api/quiz/questions` 每 IP 20 秒最多调用 1 次；超限返回 429 `RATE_LIMITED` 和 `Retry-After`。
@@ -99,6 +102,8 @@ Content-Type: application/json
 - **题库答案只返回给房主客户端**；前端负责不提前广播。
 
 固定题库位于 `internal/quiz/data/questions.json`，共 6 类 × 10 题（历史、地理、科学、影视、体育、生活常识）。启动时校验 ID 唯一、恰好 4 个 A–D 选项、answer 合法、prompt/explain 非空。
+
+> 固定题库每类只有 10 道；房主选择 10 题时没有错题备用题，作废题可能导致本局提前结束。AI 模式会额外请求 5 道备用题。
 
 ## 5. 中继消息（payload JSON v1）
 
@@ -108,21 +113,21 @@ Content-Type: application/json
 |------|-----|----------|
 | 房主→全 | `quiz.category` | `lobbyRev, category, hostSlot` |
 | 玩家→全 | `quiz.ready` | `lobbyRev, on` |
-| 房主→全 | `quiz.ready_state` | `lobbyRev, category, eligible[], ready[], allReady` |
+| 房主→全 | `quiz.ready_state` | `lobbyRev, category, totalQuestions, durationMs, eligible[], ready[], allReady` |
 | 房主→全 | `quiz.start` | `gameId, lobbyRev, category, totalQuestions, scores[]` |
-| 房主→全 | `quiz.question` | `gameId, qid, index, total, prompt, options, durationMs, eligible[], scores[]` |
+| 房主→全 | `quiz.question` | `gameId, qid, index, total, prompt, options, durationMs, optionsInMs, eligible[], scores[]` |
 | 玩家→全 | `quiz.answer` | `gameId, qid, choice` |
 | 玩家→全 | `quiz.invalid` | `gameId, qid, on` |
 | 房主→全 | `quiz.progress` | `gameId, qid, answered[], invalid[], eligible[], invalidPending` |
 | 房主→全 | `quiz.warning` | `gameId, qid, remainingMs` |
 | 房主→全 | `quiz.reveal` | `gameId, qid, invalid, answer, explain, answers[], invalidVotes[], scores[], correctSlots[], nextInMs` |
 | 房主→全 | `quiz.end` | `gameId, leaderboard[], reason?` |
-| 房主→全 | `quiz.state` | 全量状态（重连/中途加入） |
+| 房主→全 | `quiz.state` | 全量状态（重连/中途加入；题目阶段含 `optionsInMs`） |
 | 玩家→全 | `quiz.sync_req` | `gameId?` |
 | 房主→全 | `quiz.reject` | `gameId, qid, code, slot?` |
 | 房主→全 | `quiz.abort` | `reason` |
 
-`quiz.question` 不含 `answer/explain`；只有 `quiz.reveal` 才下发。房主只广播 `quiz.progress`（slot 状态），不广播每个人的选项。
+`quiz.question` 不含 `answer/explain`；只有 `quiz.reveal` 才下发。房主只广播 `quiz.progress`（slot 状态），不广播每个人的选项。`optionsInMs` 表示距离选项出现还有多少毫秒；选项出现前答题会收到 `too_early`。
 
 ## 6. 前端行为
 
@@ -146,7 +151,7 @@ npm run check
 ```
 
 - Go：题库校验、分类/计数/exclude、分类长度 200、错误请求、HTTP 路由。
-- Vitest：房主准备/计分/连对/错题反悔/800ms 作废/5 题结束/再来一局/快照、消息解析、音效静音、动效工具。
+- Vitest：房主准备/本局设置/计分/连对/错题反悔/800ms 作废/选项延迟/5–10 题结束/再来一局/快照、消息解析、音效静音、动效工具。
 - Chrome：390×844 / 1440×900 大厅、答题、公布、结算；刷新恢复；单人/双人流程。
 
 ## 8. 后续扩展

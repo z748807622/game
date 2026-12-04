@@ -65,7 +65,7 @@ func main() {
 		Model:          envString("DEEPSEEK_MODEL", "deepseek-flash"),
 		Timeout:        envDuration("QUIZ_AI_TIMEOUT", 60*time.Second),
 		MaxConcurrency: envInt("QUIZ_AI_MAX_CONCURRENCY", 8),
-		MaxCount:       envInt("QUIZ_AI_MAX_COUNT", 10),
+		MaxCount:       envInt("QUIZ_AI_MAX_COUNT", 15),
 	}
 	switch {
 	case !cfg.QuizAI.Enabled:

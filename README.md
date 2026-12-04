@@ -31,7 +31,7 @@
 | [客户端接口](docs/api-reference.md) | 客户端要实现的全部行为、错误码、限制 |
 | [猜数字示例](docs/bulls-game.md) | 双人玩法、游戏 payload、移动端界面、测试与排错 |
 | [打飞机示例](docs/plane-game.md) | 2–4 人合作实时射击：主机权威、目标点控制、二进制快照、带宽与容量 |
-| [知识抢答](docs/quiz-game.md) | 房主权威答题：分类广播、准备、5 题、连对计分、错题作废；固定题库 + 可选 DeepSeek AI 出题 |
+| [知识抢答](docs/quiz-game.md) | 房主权威答题：5–10 题、10–30 秒、0.8 秒选项延迟；固定题库 + 可选 DeepSeek AI 出题 |
 | [知识抢答 AI 出题](docs/quiz-ai-generation.md) | DeepSeek 提示词、Provider、校验/兜底/限流、配置与测试 |
 | [部署指南](docs/deploy.md) | 前后端分离：nginx 静态站 + 独立 Go 后端、分域连 `wss`、反代与真实 IP |
 
@@ -180,7 +180,7 @@ go run ./cmd/server
 | `DEEPSEEK_MODEL` | `deepseek-flash` | 需要更高质量时可评估 `deepseek-v4-pro` |
 | `QUIZ_AI_TIMEOUT` | `60s` | 单次生成超时 |
 | `QUIZ_AI_MAX_CONCURRENCY` | 8 | 全局并发生成上限 |
-| `QUIZ_AI_MAX_COUNT` | 10 | 单次请求最多生成题数 |
+| `QUIZ_AI_MAX_COUNT` | 15 | 单次请求最多生成题数（为 10 题局留备用题） |
 
 启动时会打印 `quiz ai configured`，并调用 `GET /models` 做一次鉴权/连通性探测：成功打印 `quiz ai connectivity ok`，失败打印 `quiz ai connectivity failed`。探测失败不会阻止服务启动。
 
