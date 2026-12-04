@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -208,8 +209,12 @@ func TestClientVectors(t *testing.T) {
 	}
 
 	c, err := DecodeCreate(frameOf("create"))
-	if err != nil || string(c.Meta) != "m1" || string(c.Pwd) != "pw" {
+	if err != nil || string(c.Meta) != "m1" || string(c.Pwd) != "pw" || c.GameType != "" {
 		t.Fatalf("create = %+v, err %v", c, err)
+	}
+	ct, err := DecodeCreate(frameOf("create_typed"))
+	if err != nil || string(ct.Meta) != "m1" || string(ct.Pwd) != "pw" || ct.GameType != "bulls" {
+		t.Fatalf("create_typed = %+v, err %v", ct, err)
 	}
 	j, err := DecodeJoin(frameOf("join"))
 	if err != nil || j.Code != "K7QF" || len(j.Pwd) != 0 || string(j.Meta) != "bob" {
@@ -229,5 +234,57 @@ func TestClientVectors(t *testing.T) {
 	}
 	if f := frameOf("pong_c2s"); len(f.Body) != 8 {
 		t.Fatalf("pong body = %d", len(f.Body))
+	}
+}
+
+// TestDecodeCreateGameType 覆盖 CREATE 尾部可选 gameType 的边界。
+func TestDecodeCreateGameType(t *testing.T) {
+	build := func(tail func(*Writer)) Frame {
+		t.Helper()
+		w := NewWriter(OpCreate)
+		w.Len16([]byte("m"))
+		w.Len8(nil)
+		tail(w)
+		f, err := ParseFrame(w.Frame())
+		if err != nil {
+			t.Fatalf("parse frame: %v", err)
+		}
+		return f
+	}
+	maxSlug := strings.Repeat("a", 32)
+
+	cases := []struct {
+		name   string
+		tail   func(*Writer)
+		want   string
+		wantOK bool
+	}{
+		{"legacy", func(*Writer) {}, "", true},
+		{"empty_tail", func(w *Writer) { w.Len8(nil) }, "", true},
+		{"slug", func(w *Writer) { w.Len8([]byte("werewolf")) }, "werewolf", true},
+		{"max_len", func(w *Writer) { w.Len8([]byte(maxSlug)) }, maxSlug, true},
+		{"too_long", func(w *Writer) { w.Len8([]byte(maxSlug + "a")) }, "", false},
+		{"uppercase", func(w *Writer) { w.Len8([]byte("Bulls")) }, "", false},
+		{"bad_char", func(w *Writer) { w.Len8([]byte("bulls/1")) }, "", false},
+		{"leading_sep", func(w *Writer) { w.Len8([]byte("-bulls")) }, "", false},
+		{"truncated", func(w *Writer) { w.U8(5); w.Raw([]byte("ab")) }, "", false},
+		{"trailing", func(w *Writer) { w.Len8([]byte("bulls")); w.U8(0) }, "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := DecodeCreate(build(tc.tail))
+			if tc.wantOK {
+				if err != nil {
+					t.Fatalf("DecodeCreate: %v", err)
+				}
+				if c.GameType != tc.want {
+					t.Fatalf("GameType = %q, want %q", c.GameType, tc.want)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("expected error, got %+v", c)
+			}
+		})
 	}
 }

@@ -214,8 +214,11 @@
     return w.frame(OP.HELLO);
   }
 
-  function encodeCreate(metaBytes, pwd) {
-    return new Buf().len16(metaBytes || new Uint8Array(0)).len8(utf8(pwd)).frame(OP.CREATE);
+  // gameType 可选：非空时追加在 pwd 之后（协议 v1 尾部的可选字段）。
+  function encodeCreate(metaBytes, pwd, gameType) {
+    var w = new Buf().len16(metaBytes || new Uint8Array(0)).len8(utf8(pwd));
+    if (gameType) w.len8(utf8(gameType));
+    return w.frame(OP.CREATE);
   }
 
   function encodeJoin(code, pwd, metaBytes) {
@@ -728,8 +731,8 @@
     if (this.ws) this.ws.close(4000, 'gap');
   };
 
-  RelayClient.prototype.create = function (pwd, metaObj) {
-    return this.send(encodeCreate(utf8(JSON.stringify(metaObj || {})), pwd));
+  RelayClient.prototype.create = function (pwd, metaObj, gameType) {
+    return this.send(encodeCreate(utf8(JSON.stringify(metaObj || {})), pwd, gameType));
   };
 
   RelayClient.prototype.join = function (code, pwd, metaObj) {

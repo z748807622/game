@@ -42,9 +42,10 @@ type member struct {
 	grace  *time.Timer
 }
 
-// Room 是一个房间。Code 在创建后不再变化。
+// Room 是一个房间。Code 与 GameType 在创建后不再变化。
 type Room struct {
 	Code     string
+	GameType string // 建房时声明的游戏类型（可为空）；当前只记录，后续按类型做服务端处理。
 	password string
 	cfg      Config
 	hooks    Hooks
@@ -62,7 +63,7 @@ type Room struct {
 	ring     *ring
 }
 
-func New(code, password string, cfg Config, hooks Hooks) *Room {
+func New(code, password, gameType string, cfg Config, hooks Hooks) *Room {
 	if cfg.MaxMembers <= 0 {
 		cfg.MaxMembers = 16
 	}
@@ -77,6 +78,7 @@ func New(code, password string, cfg Config, hooks Hooks) *Room {
 	}
 	r := &Room{
 		Code:     code,
+		GameType: gameType,
 		password: password,
 		cfg:      cfg,
 		hooks:    hooks,

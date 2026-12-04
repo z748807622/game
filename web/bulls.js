@@ -628,7 +628,7 @@
 
   $('btnCreate').onclick = function () {
     ensureClient().then(function () {
-      client.create(($('pwd').value || ''), meta());
+      client.create(($('pwd').value || ''), meta(), 'bulls');
     }).catch(function (err) {
       status('未连接', 'bad');
       toast('连接失败：' + err.message, 'bad');

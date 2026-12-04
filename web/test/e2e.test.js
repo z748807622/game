@@ -61,7 +61,7 @@ async function waitFor(fn, timeoutMs = 5000) {
   console.log('ok 连接 A');
 
   const createdP = once(a, 'created');
-  a.create('', { name: 'alice' });
+  a.create('', { name: 'alice' }, 'relay');
   const created = await createdP;
   assert.match(created.code, /^[A-Z2-9]{4}$/);
   assert.strictEqual(created.slot, 1);
@@ -115,6 +115,7 @@ async function waitFor(fn, timeoutMs = 5000) {
   const c = new R.RelayClient({ url, token: 'carol', resumeKey: 'reload', storage: store });
   await c.connect();
   const cCreatedP = once(c, 'created');
+  // 这一间故意不传 gameType，覆盖旧客户端不带尾部字段的 CREATE 路径。
   c.create('', { name: 'carol' });
   const cRoom = await cCreatedP;
   assert.strictEqual(cRoom.slot, 1);

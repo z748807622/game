@@ -24,6 +24,7 @@
 | 可靠性 | 房间级 seq + 64KB 环形重放；重连带 sid+lastSeq 补发；窗口不足回 RESYNC 由游戏层全量同步；浏览器用 sessionStorage 刷新自动 RESUME |
 | 断线 | 宽限期 60s（可配）；期内只广播 PEER_OFFLINE，不广播 PEER_LEAVE；恢复广播 PEER_REJOIN |
 | 房间 | 4 位房间码（字母表去掉 0/O/1/I）；CREATE 显式建房，JOIN 只加入已存在房间（防幽灵房）；创建者为房主；lock/kick/房主转移 |
+| 房间类型 | CREATE 尾部可选 `gameType`（≤32B 小写 slug）；保存在 Room 上，当前只记录、不改变行为；`/healthz` 按类型统计，未声明类型单列 `untyped` |
 | 会话 | READY 只在新会话下发；重连成功首帧直接是 RECONNECTED；刷新不主动离开时也用同一 sid 恢复 |
 | 刷新 | 页面把 sid+lastSeq+extra 存进 sessionStorage，下次加载自动 RESUME 回原 slot；LEAVE/被踢/4001/4002/4004/4005 清存档 |
 | 部署 | 单节点；前端可内嵌或交给 nginx（`-serve-web=false`）；反代后 `-trusted-proxies` 恢复真实 IP；RoomRegistry/Transport 留了拆分接口，暂不做 Gateway/RoomService |
@@ -85,9 +86,10 @@ go run ./cmd/server        # 或 make run；打开 http://localhost:8080
 ## 5. 协议速查
 
 - 帧：`len u32 | ver u8 | op u8 | flags u8 | rsv u8 | body`，整帧 ≤ 64KB
-- C→S：HELLO 01 / CREATE 02 / JOIN 03 / LEAVE 04 / RELAY 05 / LOCK 06 / KICK 07 / PING 08 / PONG 09
+- C→S：HELLO 01 / CREATE 02（meta + pwd + 可选 gameType）/ JOIN 03 / LEAVE 04 / RELAY 05 / LOCK 06 / KICK 07 / PING 08 / PONG 09
 - S→C：READY 81 / CREATED 82 / JOINED 83 / RECONNECTED 84 / PEER_JOIN 85 / PEER_LEAVE 86 / PEER_REJOIN 87 / HOST 88 / RELAY 89 / RESYNC 8A / KICKED 8B / ERROR 8C / PONG 8D / PING 8E / PEER_OFFLINE 8F
-- 默认值：16 人/房、64KB 帧、512B meta、32B 密码、20s 心跳、60s 宽限、64KB 重放、200 帧/s/连接、10 房/分/IP
+- `/healthz`：`{"ok":true,"rooms":N,"gameTypes":{"bulls":2,...},"untyped":N}`，满足 `rooms = sum(gameTypes) + untyped`
+- 默认值：16 人/房、64KB 帧、512B meta、32B 密码、32B 游戏类型、20s 心跳、60s 宽限、64KB 重放、200 帧/s/连接、10 房/分/IP
 - 错误码 0x01–0x0F（含 INTERNAL 0x0F）；关闭码 4001 鉴权 / 4002 被踢 / 4004 会话失效 / 4005 服务端退出 / 4006 限流
 
 ## 6. 环境

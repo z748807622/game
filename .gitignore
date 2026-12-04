@@ -2,3 +2,6 @@
 /dist/
 /.tmp/
 /.gocache/
+/.env
+/.env.local
+/.env.*.local
