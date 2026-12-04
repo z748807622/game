@@ -3,6 +3,7 @@
 > 传输：WebSocket **binary frame**（`wss`），每帧 = 一个 8 字节固定头 + 变长体。
 > 所有多字节整数 **小端序**。单帧上限 64KB。
 > 业务负载（payload）对服务端完全不透明，服务端只读信封，绝不解析其内部。
+> 客户端实现：`game-together-web/src/features/relay`（TypeScript）；本仓库只提供 Go 服务端，不托管静态页面。
 
 ## 1. 效率来自三层，别混在一起优化
 

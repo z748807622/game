@@ -7,38 +7,17 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"relay/internal/quiz"
 )
 
-func TestQuizAPIWithoutStatic(t *testing.T) {
-	srv := New(Config{}, nil)
+func TestQuizAPI(t *testing.T) {
+	srv := New(Config{})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
 	assertQuizRoutes(t, ts.URL)
-}
-
-func TestQuizAPIWithStatic(t *testing.T) {
-	static := fstest.MapFS{
-		"index.html": &fstest.MapFile{Data: []byte("<html>demo</html>")},
-	}
-	srv := New(Config{}, static)
-	ts := httptest.NewServer(srv.Handler())
-	defer ts.Close()
-
-	assertQuizRoutes(t, ts.URL)
-
-	resp, err := http.Get(ts.URL + "/")
-	if err != nil {
-		t.Fatalf("GET /: %v", err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET / status = %d, want 200", resp.StatusCode)
-	}
 }
 
 func assertQuizRoutes(t *testing.T, base string) {
@@ -94,7 +73,7 @@ func assertQuizRoutes(t *testing.T, base string) {
 }
 
 func TestQuizQuestionsRateLimit(t *testing.T) {
-	srv := New(Config{}, nil)
+	srv := New(Config{})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -141,7 +120,7 @@ func TestQuizQuestionsRateLimit(t *testing.T) {
 }
 
 func TestQuizQuestionsRateLimitRecovers(t *testing.T) {
-	srv := New(Config{QuizInterval: 80 * time.Millisecond}, nil)
+	srv := New(Config{QuizInterval: 80 * time.Millisecond})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -229,7 +208,7 @@ func TestQuizAPIWithAIProvider(t *testing.T) {
 		Timeout:        3 * time.Second,
 		MaxConcurrency: 2,
 		MaxCount:       10,
-	}}, nil)
+	}})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 

@@ -2,8 +2,7 @@
 
 > 状态：MVP 已实现（P0/P1），持久化、审题与房主鉴权待做  
 > 目标：后端通过 DeepSeek 官方 API 生成题目，替换/补充当前固定题库  
-> 范围：`game-together-server` 为主，`game-together-web` 只需少量加载态配合  
-> 最后更新：2026-12-04
+> 范围：`game-together-server` 为主，`game-together-web` 只需少量加载态配合；后端只提供 API，不托管静态页面> 最后更新：2026-12-04
 
 ## 1. 背景与目标
 

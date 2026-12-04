@@ -9,10 +9,10 @@
 **能，不改后端逻辑也能做。**
 
 - 不新增 op、不解析 payload、不改房间/转发/重连/补发；服务器仍然只负责「谁在哪个房间」和搬字节。
-- 实现轮唯一的 Go 改动：在 [web/embed.go](../web/embed.go) 的 `go:embed` 文件名清单里加一行，把新页面装进二进制。服务端逻辑与协议零改动。
+- 后端零改动：游戏页面、模拟内核、二进制编解码与 `RelayClient` 都在独立前端仓库 `game-together-web` 中。
 - 游戏逻辑全在客户端：**主机权威** + 30Hz 模拟 + 15Hz 全量快照 + 30Hz 目标点输入。
 - 成本：2 人典型 **0.29 Mbps**、3 人典型 **0.46 Mbps** 服务器出网/房；100 房约 29 / 46 Mbps。实时局比桌游重约百倍，容量要按 **200–500 房实测**再定，不能沿用「3000 房」的目标。
-- 最容易踩的坑：**所有游戏消息必须广播给全房每个成员（含自己、含离线成员）**，否则 `RelayClient` 会因房间 `seq` 空洞误判而断开重连（[bulls.js](../web/bulls.js) 已踩过）。
+- 最容易踩的坑：**所有游戏消息必须广播给全房每个成员（含自己、含离线成员）**，否则 `RelayClient` 会因房间 `seq` 空洞误判而断开重连（`game-together-web/public/games/bulls.js` 已踩过）。
 
 ---
 
@@ -33,8 +33,8 @@
 | 房间码、密码、锁房、踢人、房主转移 | `internal/room` / `internal/registry` | 否 |
 | 房间级 `seq`、环形重放、断线宽限 | `internal/room` | 否 |
 | 二进制中继信封 | `internal/protocol` | 否 |
-| 浏览器协议库 | [web/relay.js](../web/relay.js) | 否（直接复用） |
-| 静态页面托管 | [web/embed.go](../web/embed.go) | **加一行文件名** |
+| 浏览器协议库 | `game-together-web/src/features/relay` | 否（直接复用） |
+| 静态页面托管 | `game-together-web/public/games` | 否（前端独立部署） |
 
 ### 1.3 明确接受的边界
 
@@ -622,11 +622,11 @@ LOBBY ──房主 START──▶ PLAYING ──全员命尽 / 15 波通关─�
 ### 10.5 刷新页面
 
 - 浏览器把协议会话写进 `sessionStorage`（每个标签页独立）：`sid` + `lastSeq` + 房间码；关标签页即失效。
-- 刷新后 `web/relay.js` 自动带 `HELLO{RESUME}` 重连；宽限期内服务端 `Room.Resume` 把新连接绑回原 slot，队友只看到 `PEER_OFFLINE → PEER_REJOIN`，不会看到 `PEER_LEAVE`，也不会再因 `ROOM_LOCKED` 被挡在门外。
+- 刷新后 `game-together-web` 的 `RelayClient` 自动带 `HELLO{RESUME}` 重连；宽限期内服务端 `Room.Resume` 把新连接绑回原 slot，队友只看到 `PEER_OFFLINE → PEER_REJOIN`，不会看到 `PEER_LEAVE`，也不会再因 `ROOM_LOCKED` 被挡在门外。
 - 队友（非主机）刷新：主机世界继续跑，补发/下一帧全量快照恢复画面，slot 不变。
 - 主机刷新：主机世界只在内存里，无法恢复。主机回到房间大厅（仍是房主），可重新开局；其他人保持「等待主机…」直到新 `START`。世界迁移不在 v1。
 - 主动「离开房间」/被踢/`sessionStorage` 被禁用：不自动恢复。宽限期超时、服务端重启或房间已销毁时回大厅，房间码预填到输入框，提示重新加入。
-- 实现见 [web/relay.js](../web/relay.js) 的 `resumeKey` / `setExtra` / `flushSave` / `hasSavedSession`。
+- 实现见 `game-together-web/src/features/relay` 的 `resumeKey` / `setExtra` / `flushSave` / `hasSavedSession`。
 
 ### 10.6 其他异常
 
@@ -639,7 +639,7 @@ LOBBY ──房主 START──▶ PLAYING ──全员命尽 / 15 波通关─�
 | 4006 限流 | 入站超过 200 帧/s | 退避；正常游戏不会触发（本端 30–45 帧/s） |
 | `ROOM_LOCKED` | 第 5 人 / 对局中 | 提示等下一局 |
 | `ROOM_NOT_FOUND` | 房间销毁 | 不重试，回大厅 |
-| 页面没更新 | `go:embed` 是编译期烘焙 | 重新 `go build` / `go run`（见 §13.5） |
+| 页面没更新 | 浏览器缓存 / Vite HMR 未生效 | 刷新页面或重启前端 dev server |
 
 ---
 
@@ -670,7 +670,10 @@ LOBBY ──房主 START──▶ PLAYING ──全员命尽 / 15 波通关─�
 
 ## 12. 测试计划与验收
 
-### 12.1 单元测试（`web/test/plane-core.test.js`）
+> 页面与游戏逻辑已迁移到 `game-together-web`，本仓库不再包含前端 Node/Chrome 测试。
+> 下面的用例作为前端测试清单保留；后端仓库只跑 `make test` / `make test-race`。
+
+### 12.1 单元测试（前端）
 
 - `seek`：步长上限、死区、不过冲、边界钳制、对角线速度正确。
 - 玩家：受伤 → 无敌 → 倒地 → 重生 → 命尽观战。
@@ -680,16 +683,16 @@ LOBBY ──房主 START──▶ PLAYING ──全员命尽 / 15 波通关─�
 - 结算：全员观战判负、15 波通关判胜。
 - 确定性：同 seed + 同输入序列跑 N tick，`worldHash` 一致（用于回归）。
 
-### 12.2 编解码测试（`web/test/plane-net.test.js`）
+### 12.2 编解码测试（前端）
 
 - `INPUT/START/SNAP` 编解码往返。
 - 小型 fixture 的黄金字节（hex）断言，防止字段顺序/单位漂移。
 - 截断、错 magic、错 ver、超上限 payload：抛错或明确拒绝，不越界读。
 - 最大快照 ≤ 1911B；实际写入的 `Uint8Array` 长度与计算一致。
 
-### 12.3 端到端（`web/test/plane-e2e.test.js`）
+### 12.3 端到端（前端 + 本地后端）
 
-真服务器 + Node 客户端（复用 [web/relay.js](../web/relay.js) 与 `plane-core.js`）：
+前端 Node 客户端连真服务器，复用 `RelayClient` 与 `plane-core.js`：
 
 - 建房 / 加入 / 开局：主机收到 `START`，双方进入 `PLAYING`。
 - 目标点同步：队友发远处目标点，主机在 N tick 内看到该玩家位置按下落速度上限移动。
@@ -700,9 +703,9 @@ LOBBY ──房主 START──▶ PLAYING ──全员命尽 / 15 波通关─�
 - 房主离开：其他客户端收到 `HOST`，本局作废回大厅。
 - `seq` 连续性：所有消息 target 全员的规则下，不应出现 `gap` 事件。
 
-### 12.4 UI 冒烟（`web/test/plane-ui.test.js`）
+### 12.4 UI 冒烟（前端）
 
-Chrome headless + [web/test/cdp.js](../web/test/cdp.js)，手机 390×844 + 桌面 1440×900：
+Chrome headless + CDP，手机 390×844 + 桌面 1440×900：
 
 - 双端建房/加入/开始，进入对局。
 - PC 鼠标：把鼠标移到远处，断言飞机在若干帧内**没有瞬移**，而是按速度上限接近。
@@ -716,12 +719,15 @@ Chrome headless + [web/test/cdp.js](../web/test/cdp.js)，手机 390×844 + 桌�
 ### 12.5 命令
 
 ```bash
-make test-js          # 包含 plane-core / plane-net 用例
-make e2e-plane        # 真进程 + Node 主机/队友
-make ui-plane         # Chrome headless 手机+桌面
-make test             # Go 单测不受影响
-make test-race        # 同上
+# 后端
+make test
+make test-race
+
+# 前端（game-together-web）
+npm run check
 ```
+
+前端 e2e/UI 用例待在前端仓库恢复后，按该仓库的脚本运行。
 
 ### 12.6 验收标准（M1）
 
@@ -730,71 +736,61 @@ make test-race        # 同上
 - 网络正常时 60fps；4 人局主机上行实测 < 120KB/s。
 - 队友断线 3s 内重连无缝；超窗 RESYNC 后画面自愈。
 - 房主离开后其他人正确回大厅，新房主能重开。
-- `make test` / `make test-js` / `make e2e-plane` / `make ui-plane` 全绿。
+- `make test` / `make test-race` 与前端 `npm run check` 全绿。
 - 页面无未捕获异常；控制台无报错。
 
 ---
 
 ## 13. 实现边界与文件清单
 
-### 13.1 新增文件（实现轮）
+### 13.1 前端文件（已迁移）
 
 | 文件 | 职责 |
 |---|---|
-| `web/plane.html` | 页面、样式、大厅/对局/结算 DOM 与 canvas |
-| `web/plane-core.js` | 纯模拟：世界、`seek`、波次、碰撞、计分、`worldHash`；无 DOM/WebSocket |
-| `web/plane-net.js` | 二进制编解码：`INPUT/START/SNAP`，无 DOM |
-| `web/plane.js` | 控制器：`RelayClient` 接线、主机循环、插值渲染、输入、UI |
-| `web/test/plane-core.test.js` | 纯逻辑单测 |
-| `web/test/plane-net.test.js` | 编解码/黄金字节 |
-| `web/test/plane-e2e.test.js` | 真服务器 + 主机/队友 |
-| `web/test/plane-ui.test.js` | Chrome 手机/桌面 UI |
+| `game-together-web/public/games/plane.html` | 页面、样式、大厅/对局/结算 DOM 与 canvas |
+| `game-together-web/public/games/plane-core.js` | 纯模拟：世界、`seek`、波次、碰撞、计分、`worldHash`；无 DOM/WebSocket |
+| `game-together-web/public/games/plane-net.js` | 二进制编解码：`INPUT/START/SNAP`，无 DOM |
+| `game-together-web/public/games/plane.js` | 控制器：`RelayClient` 接线、主机循环、插值渲染、输入、UI |
+| `game-together-web/public/games/relay.js` | 旧版浏览器协议库（迁移页使用） |
+| `game-together-web/src/features/relay/` | 新 React 页面使用的 TypeScript 协议客户端 |
 
-### 13.2 唯一 Go 改动
+### 13.2 后端零改动
 
-[web/embed.go](../web/embed.go) 当前是：
+本仓库只提供 `/ws`、`/healthz`、`/api/quiz/*`，不托管静态页面，也不再内嵌前端资源。
+前端页面由 `game-together-web` 独立构建和部署，改前端无需重编 Go。
 
-```go
-//go:embed index.html relay.js bulls.html bulls-core.js bulls.js
-var FS embed.FS
-```
+### 13.3 前端仓库改动
 
-实现轮改成：
+- `game-together-web/public/games/`：页面、模拟内核、二进制编解码、控制器。
+- `game-together-web/src/features/games/catalog.ts`：首页游戏列表入口。
+- 前端测试（单测/e2e/UI）待在前端仓库补齐；本仓库不再包含 `web/test`。
 
-```go
-//go:embed index.html relay.js bulls.html bulls-core.js bulls.js plane.html plane-core.js plane-net.js plane.js
-var FS embed.FS
-```
-
-- 只加文件名；`internal/` 与 `cmd/` 一行不动。
-- 服务端协议、房间、转发、限流、重连逻辑零改动。
-
-### 13.3 其他非服务端改动
-
-- `Makefile`：`test-js` 加两个 Node 用例；新增 `e2e-plane`、`ui-plane`。
-- `README.md`：文档表加一行指向本文，并补上运行/测试命令。
-- `docs/CONTEXT.md`：实现落地后再补「已交付」段落。
-
-### 13.4 运行方式（实现后）
+### 13.4 运行方式
 
 ```bash
-go run ./cmd/server          # 或 make run
-# 本机：http://localhost:8080/plane.html
-# 手机（同一局域网）：http://<电脑IP>:8080/plane.html
+# 后端
+cd game-together-server
+go run ./cmd/server
+
+# 前端
+cd game-together-web
+npm run dev
+# 本机：http://localhost:5173/games/plane.html
+# 手机（同一局域网）：http://<电脑IP>:5173/games/plane.html
 ```
 
-- 页面默认连 `ws://<当前 host>/ws`；前后端分开部署时在 `web/config.js` 里填 `wsUrl`，或用 `?ws=ws://<host>:8080/ws` 临时覆盖（优先级：`?ws=` > `config.js` > 同源）。
-- 如果站点是 https，必须用 `wss`；反代要放行 `Upgrade`。
+- 前端默认连同源 `/ws`；Vite dev server 会把 `/ws` 代理到 `127.0.0.1:8080`。
+- 前后端分域时用 `VITE_WS_URL` 或 `?ws=ws://<host>:8080/ws` 覆盖；https 站点必须用 `wss`。
+- 反代要放行 `Upgrade`，空闲超时大于后端心跳（20s）。
 
-### 13.5 严格零后端改动的备选
+### 13.5 部署
 
-如果哪天要求「一个 Go 文件都不能动」：
+- 前端 `npm run build` 产出 `dist/`，由 nginx 或静态站托管。
+- 后端只监听内网，由同一 nginx 反代 `/ws`、`/healthz`、`/api`；参考
+  `game-together-web/deploy/nginx.conf` 和本仓库 [部署指南](deploy.md)。
+- 后端根路径返回 404 是预期行为。
 
-- 用任意静态服务器托管 `web/`（例如 `python3 -m http.server 8000 --directory web`），打开 `http://<host>:8000/plane.html?ws=ws://<host>:8080/ws`；或把后端地址写进 `web/config.js` 后直接打开页面。
-- 浏览器 WebSocket 不受 CORS 限制，服务器 `CheckOrigin` 当前放行；只要 `?ws=` / `config.js` 指对即可。
-- 这条路径不需要改 `embed.go`，但多一个静态进程；默认仍推荐 embed 一行，少一个部署件；正式分离部署见 [部署指南](deploy.md)。
-
-### 13.6 模块接口（实现轮按此落地）
+### 13.6 模块接口（前端 `game-together-web/public/games/`）
 
 `plane-core.js`（纯函数，可 Node `require`）：
 
@@ -822,7 +818,7 @@ go run ./cmd/server          # 或 make run
 4. **`tick` 跨局不重置**；上一局补发帧靠 tick 丢弃。
 5. **主机模拟不要用 rAF 空转**：隐藏时显式暂停，恢复时重置累积器。
 6. **输入只送目标点**；主机自己做 `seek` 和边界钳制，别直接赋值位置。
-7. **改 `web/` 后必须重新 `go build`**，`go:embed` 是编译期烘焙。
+7. **前端与后端独立部署**：改页面/游戏逻辑不需要重编 Go；只要 `/ws` 反代正确即可。
 8. **`BAD_TARGET` 不重连**：成员离开的竞态，丢一帧即可。
 9. 用 `relayBytes(Uint8Array)`，不要 `relay(obj)`（后者会 JSON 化）。
 10. 二进制编解码在 Node 测试里可直接跑，不要依赖 DOM。
@@ -833,7 +829,7 @@ go run ./cmd/server          # 或 make run
 
 ### M1 可玩合作原型（已完成）
 
-- `plane.html / plane-core.js / plane-net.js / plane.js` + embed 一行。
+- `plane.html / plane-core.js / plane-net.js / plane.js`（前端仓库 `public/games/`）。
 - 1–4 人合作：大厅、开局、波次、Boss、分数、命数、结算、再来一局。
 - PC 鼠标跟随 + 移动端点击拖动，速度上限追踪。
 - 15Hz 全量快照、30Hz 输入、本地预测 + 插值/外推。
@@ -877,7 +873,7 @@ go run ./cmd/server          # 或 make run
 | 实时局带宽/写次数 | 单节点容量远低于桌游目标 | 按 200–500 房压测；必要时降快照频率/子弹上限 |
 | 环形窗口短 | 断线 > 2–4s 需 RESYNC | 全量快照自愈；UI 提示「重新同步」 |
 | 移动端性能 | 4 人局 135 帧/s 入站 | 解码零分配、渲染对象池、限制实体数量 |
-| `go:embed` 不更新 | 页面旧行为 | 改 web 后重新 build/run |
+| 前端缓存未更新 | 页面旧行为 | 刷新页面 / 重启 Vite / 重新发布前端 |
 | 反代超时/WS 升级 | 连不上 | 空闲超时 > 20s，放行 Upgrade；https 用 wss |
 | 主机离开无迁移 | 本局作废 | v1 明确；M4 再评估世界迁移 |
 
@@ -885,8 +881,8 @@ go run ./cmd/server          # 或 make run
 
 | 现象 | 先查 |
 |---|---|
-| 页面打不开 | 是否重新 `go build`；`plane.html` 是否加进 embed |
-| 连不上 `/ws` | 反代 Upgrade；http/https 与 ws/wss 是否匹配；`?ws=` 是否正确 |
+| 页面打不开 | 前端 dev server 是否启动；路径是否为 `/games/plane.html` |
+| 连不上 `/ws` | 反代 Upgrade；http/https 与 ws/wss 是否匹配；`?ws=` / `VITE_WS_URL` 是否正确 |
 | 飞机瞬移 | 是否把 `aim` 直接赋给位置，或 `step` 没取 `min(dist, maxSpeed*dt)` |
 | 自己不能动 | 本地预测是否被快照硬拉回；校正阈值是否太小 |
 | 频繁重连 | targets 是否漏了自己/离线成员；`seq` 是否连续 |

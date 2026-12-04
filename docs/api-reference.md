@@ -113,36 +113,47 @@ RELAY{targets=[1],  payload}    → 自己也能收到回显（房主做权威�
 
 `RECONNECTED.missed` 是紧接着要补发的帧数；补发帧的 `seq` 会小于 `RECONNECTED.seq`，**不属于空洞**，客户端不要触发重连。
 
-## 6. JS 客户端（`web/relay.js`）
+## 6. 前端客户端（`game-together-web`）
 
-浏览器直接 `<script src="relay.js">` 后使用 `window.Relay`；Node 里 `require('./web/relay.js')`。
+本仓库不再内置浏览器客户端。协议客户端在独立前端仓库的
+`game-together-web/src/features/relay/`（TypeScript），包含编解码、握手、房间、心跳、重连、
+刷新恢复和类型化事件订阅：
 
-```js
-const c = new Relay.RelayClient({
-  url: 'ws://localhost:8080/ws',
+```ts
+import { RelayClient, hasSavedSession } from '@/features/relay'
+
+const c = new RelayClient({
+  url: 'ws://localhost:8080/ws', // 可选；默认按 ?ws= > VITE_WS_URL > 同源 /ws 解析
   token: 'dev-token',
-  autoReconnect: true,       // 默认 true
-  resumeKey: 'my-page'       // 可选：开启 sessionStorage 刷新恢复
-});
+  autoReconnect: true,           // 默认 true
+  resumeKey: 'my-page',          // 可选：开启 sessionStorage 刷新恢复
+})
 
-c.on('created', (room) => console.log('房间码', room.code));  // room: {code, slot, host, seq, members}
-c.on('relay',   (msg)  => console.log(msg.from, msg.seq, msg.payload));
-c.on('serverError', (e) => console.error(e.name, e.msg));
+c.on('created', (room) => console.log('房间码', room.code))
+c.on('relay', (msg) => console.log(msg.from, msg.seq, msg.payload))
+c.on('serverError', (error) => console.error(error.name, error.msg))
 
-await c.connect();                 // 新会话：等 READY；重连：等 RECONNECTED
-c.create('', { name: '阿伟' }, 'bulls'); // 建房（密码, meta, 游戏类型）
-c.join('K7QF', '', { name: '阿伟' });
-c.relay({ t: 'chat', text: 'hi' });        // 广播
-c.relay({ t: 'deal', cards: [3, 7] }, [2]); // 定向
-c.lock(true);
-c.kick(3);
-c.leave();
-c.close();
+await c.connect()                  // 新会话等 READY；重连等 RECONNECTED
+c.create('', { name: '阿伟' }, 'bulls') // 建房（密码, meta, 游戏类型）
+c.join('K7QF', '', { name: '阿伟' })
+c.relay({ t: 'chat', text: 'hi' })        // 广播
+c.relay({ t: 'deal', cards: [3, 7] }, [2]) // 定向
+c.lock(true)
+c.kick(3)
+c.leave()
+c.close()
 ```
 
-方法：`connect / create / join / relay / relayBytes / leave / lock / kick / close`，属性：`sid / code / slot / host / seq / joined / members / lastSeq`。
+方法：`connect / create / join / relay / relayBytes / leave / lock / kick / close`，
+属性：`sid / code / slot / host / seq / joined / members / lastSeq`。
 
-**刷新恢复（可选）**：传 `resumeKey` 后，客户端把 `{sid, lastSeq, code, slot, extra}` 写进 `sessionStorage`（键为 `relay.resume.<resumeKey>`）。页面下次加载时先 `Relay.hasSavedSession(key)` 判断，再用同一个 `resumeKey` 构造 client 并 `connect()`；`onopen` 会自动发 `HELLO{RESUME}`，服务端在宽限期内把新连接绑回原 slot。构造函数还接受 `storage`（Node 测试注入，默认 `sessionStorage`）。相关方法：`loadSaved / saveState / scheduleSave / flushSave / clearSaved / setExtra`。`close()` 会先 `flushSave()`（刷新/关页）；`leave()`、`clearSaved()` 以及 4001/4002/4004/4005 会清空存档。`extra` 用于保存页面自己的本地状态（例如猜数字的暗号），不会上传到服务端。
+**刷新恢复（可选）**：传 `resumeKey` 后，客户端把 `{sid, lastSeq, code, slot, extra}` 写进
+`sessionStorage`（键为 `relay.resume.<resumeKey>`）。页面下次加载时先 `hasSavedSession(key)` 判断，
+再用同一个 `resumeKey` 构造 client 并 `connect()`；`onopen` 会自动发 `HELLO{RESUME}`，服务端在宽限期内
+把新连接绑回原 slot。构造函数还接受 `storage`（测试注入，默认 `sessionStorage`）。相关方法：
+`loadSaved / saveState / scheduleSave / flushSave / clearSaved / setExtra`。`close()` 会先 `flushSave()`
+（刷新/关页）；`leave()`、`clearSaved()` 以及 4001/4002/4004/4005 会清空存档。`extra` 用于保存页面自己的
+本地状态（例如猜数字的暗号），不会上传到服务端。
 
 事件：
 
@@ -160,6 +171,9 @@ c.close();
 | `serverError` | `{code, name, msg}` | 业务错误 |
 | `kicked` / `stopped` | — | 被踢 / 彻底停止 |
 | `tx` / `frame` | `{op, name, size}` | 出/入帧（调试用） |
+
+页面如何选择 WS 地址（前端 `resolveWsUrl`）：构造函数 `url` > 页面 `?ws=` > `VITE_WS_URL` > 同源 `/ws`。
+生产同域部署时保持 `VITE_WS_URL` 为空即可。
 
 ## 7. 错误码
 
@@ -207,10 +221,10 @@ c.close();
 1. 反代必须放行 `Upgrade` / `Connection` 头，否则 WS 握手失败。
 2. 反代空闲超时必须 **大于** 心跳间隔（Nginx 默认 60s，心跳 20s，勉强够；建议调到 120s）。
 3. 小程序要求 `wss://` + 域名白名单，不能带自定义 header——这正是 token 走首帧的原因。
-4. 服务端不设 CORS：demo 与 `/ws` 同源；如果客户端独立部署，浏览器 WS 不受 CORS 限制，但 HTTP 资源需要自己处理。
-5. 前端 WS 地址解析顺序：`RelayClient({url})` > 页面 `?ws=` > `web/config.js` 的 `RELAY_CONFIG.wsUrl` > 同源 `/ws`。默认同源，只有在前后端分域时才需要改 `config.js`。
+4. 服务端不设 CORS：WebSocket 不受 CORS 限制，前端可独立部署；`/api/quiz/*` 是普通 HTTP，若前后端分域，需要用网关同源反代或额外补 CORS。
+5. 前端 WS 地址解析顺序：`RelayClient({url})` > 页面 `?ws=` > `VITE_WS_URL` > 同源 `/ws`。默认同源，只有在前后端分域时才需要设置 `VITE_WS_URL` 或 `?ws=`。
 6. 后端在反代之后时，要加 `-trusted-proxies <反代网段>` 才会从 `X-Real-IP`/`X-Forwarded-For` 取真实客户端 IP；否则按 IP 的建房限流会退化成共用反代 IP。
-7. 前后端分离时用 `-serve-web=false` 关闭内置页面，只保留 `/ws` 与 `/healthz`；完整步骤见 [部署指南](deploy.md)。`/healthz` 返回 `{"ok":true,"rooms":N,"gameTypes":{"bulls":2,...},"untyped":N}`，其中 `rooms` 是总数、`gameTypes` 按游戏类型分组、`untyped` 是未声明类型的房间数。
+7. 后端只提供 `/ws`、`/healthz`、`/api/quiz/*`，不托管静态页面，根路径返回 404 是预期行为；完整步骤见 [部署指南](deploy.md)。`/healthz` 返回 `{"ok":true,"rooms":N,"gameTypes":{"bulls":2,...},"untyped":N}`，其中 `rooms` 是总数、`gameTypes` 按游戏类型分组、`untyped` 是未声明类型的房间数。
 
 ## 10. 版本兼容
 

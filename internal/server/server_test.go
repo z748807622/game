@@ -116,7 +116,7 @@ func decodeState(t *testing.T, f protocol.Frame) (code string, slot, host uint16
 }
 
 func TestEndToEndCreateJoinRelayReconnect(t *testing.T) {
-	srv := New(Config{GraceTimeout: 2 * time.Second, RingBytes: 64 << 10, RateLimit: 0}, nil)
+	srv := New(Config{GraceTimeout: 2 * time.Second, RingBytes: 64 << 10, RateLimit: 0})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -186,7 +186,7 @@ func TestEndToEndCreateJoinRelayReconnect(t *testing.T) {
 }
 
 func TestRejectHelloWithoutToken(t *testing.T) {
-	srv := New(Config{}, nil)
+	srv := New(Config{})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -214,7 +214,7 @@ func TestRejectHelloWithoutToken(t *testing.T) {
 
 // TestCreateStoresGameType 验证 CREATE 尾部的 gameType 一路存到房间上。
 func TestCreateStoresGameType(t *testing.T) {
-	srv := New(Config{}, nil)
+	srv := New(Config{})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 

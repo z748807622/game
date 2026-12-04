@@ -1,94 +1,104 @@
 # 前后端分离部署指南
 
-本项目默认把前端页面内嵌进 Go 二进制（`go:embed`），`go run ./cmd/server` 即可访问。
-生产上也可以把前端交给 nginx、后端只跑 `/ws`，两种形态共存，互不影响。
+本仓库现在只提供 Go 后端：`/ws` 二进制中继、`/healthz` 健康检查、`/api/quiz/*` 题库接口。
+**后端不内嵌、也不托管任何静态页面**，根路径返回 404 是预期行为。
+
+所有页面由独立前端仓库 `game-together-web` 构建成 `dist/`，再交给 nginx 或任意静态服务器托管。
 
 ## 1. 两种拓扑
 
 **拓扑 A：同域反代（推荐，前端零配置）**
 
 ```
-浏览器 ──https──▶ nginx ──┬── /            静态文件（dist/web）
-                          └── /ws  ──────▶ Go relay 127.0.0.1:8080
+浏览器 ──https──▶ nginx ──┬── /            前端静态文件（game-together-web/dist）
+                          ├── /ws          ──▶ Go relay 127.0.0.1:8080
+                          ├── /healthz     ──▶ Go relay
+                          └── /api/quiz/*  ──▶ Go relay
 ```
 
-nginx 同时托管静态页并反代 WebSocket。页面按同源规则连接 `wss://<当前域名>/ws`。
+nginx 同时托管前端并反代后端。页面按同源规则连接 `wss://<当前域名>/ws`，调用同源 `/api/quiz/*`。
 
 **拓扑 B：前后端不同域/不同端口**
 
 ```
 浏览器 ──https──▶ nginx（前端）── 静态文件
-       └──wss────▶ 后端域名 /ws（另有一套 TLS + 反代直连 Go）
+       ├──wss────▶ api.example.com/ws        （另一套 TLS + 反代）
+       └──https──▶ api.example.com/api/quiz/*（普通 HTTP）
 ```
 
-前端在 `web/config.js` 里写明后端地址；后端只要能收到 `Upgrade` 即可。
-浏览器 WebSocket 不受 CORS 限制，`CheckOrigin` 当前放行所有来源。
+前端用 `VITE_WS_URL` 或页面 `?ws=` 指向后端 WebSocket 地址。
+注意：`/api/quiz/*` 是普通 HTTP 接口，后端没有设置 CORS；分域时需要在网关做同源反代，
+或给后端补 CORS，否则知识抢答无法出题。
 
-线上实例：<https://blobfish.cn> 跑的就是拓扑 A——nginx 托管 `dist/web` 并把 `/ws` 反代到本机 Go 进程，页面全走同源 `wss://blobfish.cn/ws`，前端零配置。健康检查可直接验证：
+线上实例：<https://blobfish.cn> 是拓扑 A——nginx 托管前端 `dist/` 并把 `/ws`、`/api` 反代到本机 Go 进程。
 
 ```bash
 curl -s https://blobfish.cn/healthz
 # {"ok":true,"rooms":0,"gameTypes":{},"untyped":0}
 ```
 
-## 2. 构建产物
+## 2. 构建
+
+### 2.1 后端
 
 ```bash
-make build        # 后端：bin/relay
-make web-dist     # 前端：dist/web
+make build        # 产出 bin/relay
 ```
 
-等价命令（任意平台，不依赖 `rm`/`cp`/`mkdir`）：
-
-```bash
-go build -o bin/relay ./cmd/server
-go run ./cmd/devtool webdist
-```
-
-`dist/web` 只包含下列 11 个文件（不含 `embed.go` / `test/`）：
-
-```
-index.html  relay.html  bulls.html  plane.html
-relay.js  config.js  bulls-core.js  bulls.js  plane-core.js  plane-net.js  plane.js
-```
-
-文件清单直接来自 `web/embed.go` 的 `go:embed` 列表，新增前端文件只需改那一处。
-
-交叉编译 Linux 后端：
+交叉编译 Linux：
 
 ```bash
 GOOS=linux GOARCH=amd64 go build -o bin/relay ./cmd/server
 ```
 
+### 2.2 前端
+
+```bash
+cd ../game-together-web
+npm ci
+npm run build     # 产出 dist/
+```
+
+前端同域部署时保持 `VITE_WS_URL` 为空；分域时在构建前设置，例如
+`VITE_WS_URL=wss://api.example.com/ws npm run build`。
+
 ## 3. 拓扑 A：nginx 同域反代
 
 ### 3.1 启动后端
 
-后端只监听本机，静态页面关闭，并信任本机 nginx 传来的真实 IP：
+后端只监听本机，并信任本机 nginx 传来的真实 IP：
 
 ```bash
 ./bin/relay \
   -addr 127.0.0.1:8080 \
-  -serve-web=false \
   -trusted-proxies 127.0.0.1/32 \
   -log info
 ```
 
 | 参数 | 作用 |
 |------|------|
-| `-serve-web=false` | 不提供内置页面，只保留 `/ws`、`/healthz` |
 | `-trusted-proxies` | 可信反代网段；只有直连方命中列表才采信 `X-Real-IP` / `X-Forwarded-For` |
-| `-static-dir` | 可选：改用磁盘目录提供页面（本地联调时替代内嵌页，不能与 `-serve-web=false` 同用） |
+| `-addr` | 后端监听地址；生产建议只监听 `127.0.0.1:8080` |
 
-启动日志出现 `static=disabled` 表示静态页已关闭：
+启动日志：
 
 ```
-level=INFO msg="relay server listening" addr=127.0.0.1:8080 ws=/ws static=disabled
+level=INFO msg="relay server listening" addr=127.0.0.1:8080 ws=/ws api=/api/quiz/*
 ```
 
-### 3.2 配置 nginx
+后端不再有 `-serve-web` / `-static-dir` 参数。
 
-把 `dist/web` 放到 `/var/www/game`，参考 [`deploy/nginx.conf`](../deploy/nginx.conf)：
+### 3.2 部署前端静态文件
+
+```bash
+rsync -av --delete ../game-together-web/dist/ /var/www/game-together/
+```
+
+nginx root 指向 `/var/www/game-together`。
+
+### 3.3 配置 nginx
+
+同域部署的完整样例也见 `game-together-web/deploy/nginx.conf`：
 
 ```nginx
 upstream relay_backend {
@@ -99,17 +109,24 @@ upstream relay_backend {
 server {
     listen 80;
     server_name game.example.com;
-    root /var/www/game;
+    root /var/www/game-together;
     index index.html;
 
+    # Vite 产物带 hash，可以长缓存
+    location /assets/ {
+        try_files $uri =404;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    # SPA 路由 + public/games 静态页
     location / {
-        try_files $uri $uri/ =404;
+        try_files $uri $uri/ /index.html;
+        add_header Cache-Control "no-cache";
     }
 
-    location = /config.js {
-        add_header Cache-Control "no-store";
-    }
-
+    # WebSocket 入口：必须透传 Upgrade/Connection，
+    # 空闲超时 > 心跳间隔（默认 20s）
     location = /ws {
         proxy_pass http://relay_backend;
         proxy_http_version 1.1;
@@ -128,6 +145,17 @@ server {
         proxy_pass http://relay_backend;
         access_log off;
     }
+
+    # 知识抢答题库接口
+    location /api/ {
+        proxy_pass http://relay_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 90s;
+    }
 }
 ```
 
@@ -137,16 +165,17 @@ server {
 
 - **必须** `proxy_http_version 1.1` + `Upgrade` / `Connection` 透传，否则 WS 握手 400/426。
 - 空闲超时必须**大于**服务端心跳间隔（默认 20s），样例用 120s。
-- `config.js` 加 `no-store`，运维改后端地址后立即生效。
-- HTTPS 只需在该 server 上加证书与 `listen 443 ssl`；页面自动用 `wss://`，无需改前端。
+- `try_files $uri $uri/ /index.html` 同时支持 React 路由和 `public/games/*.html` 静态页。
+- HTTPS 只需在该 server 上加证书与 `listen 443 ssl`；页面自动用 `wss://`，前端无需改配置。
 
-### 3.3 验证
+### 3.4 验证
 
 ```bash
 curl -s http://127.0.0.1:8080/healthz
 # {"ok":true,"rooms":0,"gameTypes":{},"untyped":0}
-curl -i http://127.0.0.1:8080/                 # -serve-web=false 时 404
-curl -sI https://game.example.com/config.js     # Cache-Control: no-store
+curl -i http://127.0.0.1:8080/                 # 404，后端不托管页面
+curl -sI https://game.example.com/             # 200，前端首页
+curl -s https://game.example.com/healthz       # nginx 反代到后端
 ```
 
 `/healthz` 的统计口径：
@@ -161,49 +190,48 @@ curl -sI https://game.example.com/config.js     # Cache-Control: no-store
 
 ```bash
 curl -s http://127.0.0.1:8080/healthz
-# {"ok":true,"rooms":3,"gameTypes":{"bulls":1,"plane":1,"relay":1},"untyped":0}
+# {"ok":true,"rooms":3,"gameTypes":{"bulls":1,"plane":1,"quiz":1},"untyped":0}
 ```
 
-浏览器打开 `https://game.example.com/`、`/bulls.html`、`/plane.html`：
+浏览器打开 `https://game.example.com/`、`/quiz`、`/games/bulls.html`、`/games/plane.html`。
 建房后后端日志里的 `remote` 应是真实客户端 IP，而不是 `127.0.0.1`。
 
 ## 4. 拓扑 B：前后端分域
 
-1. 前端 `config.js` 填后端地址：
+1. 前端设置后端 WS 地址（二选一）：
 
-```js
-window.RELAY_CONFIG = {
-  wsUrl: 'wss://api.example.com/ws'
-};
+```bash
+# 构建期
+VITE_WS_URL=wss://api.example.com/ws npm run build
 ```
 
-也支持相对路径（`/relay/ws`）和 `http(s)://` 写法，`relay.js` 会自动归一化成 `ws(s)://`。
+```
+# 或运行期临时覆盖
+https://game.example.com/games/plane.html?ws=wss%3A%2F%2Fapi.example.com%2Fws
+```
 
-2. 后端域名同样用 nginx（或任意支持 WS 的网关）反代到 Go，配置与 3.2 的 `/ws` 一致，
-   并按反代所在网段设置 `-trusted-proxies`。
+2. 后端域名用 nginx（或任意支持 WS 的网关）反代 `/ws`，配置与 3.3 的 `/ws` 一致，
+   并按反代所在网段设置 `-trusted-proxies`。后端仓库的 [`deploy/nginx.conf`](../deploy/nginx.conf)
+   是纯后端反向代理样例。
 
-3. 注意混合内容：HTTPS 页面不能连 `ws://`，必须 `wss://`；后端证书由它的
+3. `/api/quiz/*` 是普通 HTTP：分域时要么由前端域名的 nginx 反代到后端（推荐），
+   要么给 Go 服务补 CORS。当前后端没有 CORS 中间件。
+
+4. 注意混合内容：HTTPS 页面不能连 `ws://`，必须 `wss://`；后端证书由它的
    nginx/网关终止，Go 本身只监听内网明文 HTTP。
-
-4. 临时调试可以用 `?ws=` 覆盖，不修改文件：
-
-```
-https://game.example.com/plane.html?ws=wss%3A%2F%2Fapi.example.com%2Fws
-```
 
 ## 5. WS 地址解析规则
 
-`relay.js` 的 `wsURL()` 按以下顺序取值（前者覆盖后者）：
+前端 `RelayClient` 的地址解析顺序（前者覆盖后者）：
 
 | 优先级 | 来源 | 示例 |
 |--------|------|------|
 | 1 | `new RelayClient({ url })` 显式传入 | 测试/e2e 用 |
 | 2 | 页面 query `?ws=` | `?ws=wss%3A%2F%2Fapi.example.com%2Fws` |
-| 3 | `window.RELAY_CONFIG.wsUrl` | `web/config.js` |
+| 3 | 构建期 `VITE_WS_URL` | `wss://api.example.com/ws` |
 | 4 | 同源推导 | `wss://<当前域名>/ws` |
-| 5 | 无 `location`（Node / `file:`） | `ws://127.0.0.1:8080/ws` |
 
-推荐生产环境用拓扑 A 并保持 `config.js` 为空；只有分域时才填第 3 项。
+推荐生产环境用拓扑 A 并保持 `VITE_WS_URL` 为空；只有分域时才用第 2/3 项。
 
 ## 6. 进程管理（systemd 示例）
 
@@ -215,7 +243,7 @@ After=network.target
 [Service]
 User=game
 WorkingDirectory=/opt/game
-ExecStart=/opt/game/bin/relay -addr 127.0.0.1:8080 -serve-web=false -trusted-proxies 127.0.0.1/32 -log info
+ExecStart=/opt/game/bin/relay -addr 127.0.0.1:8080 -trusted-proxies 127.0.0.1/32 -log info
 Restart=on-failure
 RestartSec=2
 
@@ -229,18 +257,15 @@ WantedBy=multi-user.target
 
 | 现象 | 可能原因 | 处理 |
 |------|----------|------|
-| 页面能打开，一直“连接中”/超时 | `/ws` 没反代或 Upgrade 头没透传 | 检查 `location = /ws`、`proxy_http_version 1.1`、两个 `Upgrade`/`Connection` 头 |
+| 前端页面能打开，一直“连接中”/超时 | `/ws` 没反代或 Upgrade 头没透传 | 检查 `location = /ws`、`proxy_http_version 1.1`、两个 `Upgrade`/`Connection` 头 |
 | 连上后约 60s 断开 | 反代空闲超时小于心跳 | `proxy_read_timeout` 调到 120s（必须 > 20s） |
 | HTTPS 页面报混合内容/连不上 | 配了 `ws://` 或直连后端明文 | 改用 `wss://`，或走同域反代 |
-| 改了 `config.js` 不生效 | 浏览器缓存 | 确认 `no-store`，强刷；`?ws=` 可临时绕过 |
+| 知识抢答出题失败 | 分域时 `/api/quiz/*` 没有反代或没有 CORS | 同域反代 `/api/` 到后端，或补 CORS |
 | 所有用户共用一个 IP、建房被限流 | 后端只看到 nginx 的 `127.0.0.1` | 配 `-trusted-proxies` 并把 nginx 的真实 IP 头补上 |
 | 握手 400/426 | nginx 未放行 `Upgrade` | 同第一条 |
 | 连接被关 4001 | token 为空（`DevVerifier` 要求非空） | 页面填写 token；生产应替换为真实鉴权 |
-| 子路径部署后连不上 | 页面同源推导出 `/ws`，但反代挂在 `/game/ws` | 在 `config.js` 写完整 `wsUrl`，或反代保持根路径 `/ws` |
-| `-serve-web=false` 后打开首页 404 | 预期行为 | 静态页由 nginx 提供 |
+| 子路径部署后连不上 | 页面同源推导出 `/ws`，但反代挂在 `/game/ws` | 用 `VITE_WS_URL` / `?ws=` 写完整 `wsUrl`，或反代保持根路径 `/ws` |
+| 后端根路径 404 | 预期行为 | 后端不托管静态页，页面由前端 nginx 提供 |
+| 改了前端不生效 | 浏览器/nginx 缓存 | 重新构建并发布 `dist/`；检查 `index.html` 的 `no-cache` |
 
-## 8. 和内置页面模式的关系
-
-- 默认（不带参数）行为不变：内嵌页面 + `/ws` + `/healthz` 同端口，适合开发和测试。
-- `-static-dir` 让 Go 从磁盘目录提供页面，适合不想用 nginx 的临时联调。
-- 相关设计、协议与容量说明见 [README](../README.md)、[协议 v2](protocol-v2.md)、[客户端接口](api-reference.md)。
+相关设计、协议与容量说明见 [README](../README.md)、[协议 v2](protocol-v2.md)、[客户端接口](api-reference.md)。

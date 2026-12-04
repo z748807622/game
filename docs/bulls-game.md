@@ -2,17 +2,26 @@
 
 用这套中继服务器做的第一个完整游戏：两人各设一个 4 位暗号，轮流猜对方的，每次只告诉你「数字和位置同时对上几个」，先凑齐 4 个的人赢。
 
-**服务端零改动**——没有新增 op、没有解析 payload，只把三个静态文件 `go:embed` 进二进制。这正好演示了设计边界：房间、转发、重连、补发由服务器负责，游戏规则全在客户端。
+**后端零改动**——没有新增 op、没有解析 payload。页面、状态机和 `RelayClient` 都在独立前端仓库
+`game-together-web` 中（`public/games/` 与 `src/features/relay/`）。这正好演示了设计边界：
+房间、转发、重连、补发由后端负责，游戏规则全在客户端。
 
 ## 打开
 
 ```bash
-go run ./cmd/server            # 默认监听 :8080
+# 终端 1：后端只提供 /ws、/healthz、/api
+cd game-together-server
+go run ./cmd/server
+
+# 终端 2：前端
+cd game-together-web
+npm run dev
 ```
 
-- 本机：<http://localhost:8080/bulls.html>
-- 手机和电脑连同一局域网：`http://<电脑局域网IP>:8080/bulls.html`（默认 `:8080` 已监听所有网卡，防火墙需放行）
+- 本机：<http://localhost:5173/games/bulls.html>
+- 手机和电脑连同一局域网：`http://<电脑局域网IP>:5173/games/bulls.html`
 
+Vite 会把同源 `/ws` 代理到 `127.0.0.1:8080`，前端代码不需要额外配置。
 两个页面即可对战：一人「创建房间」拿到 4 位房间码，另一人输入房间码「加入」。
 
 ## 规则
@@ -62,7 +71,7 @@ go run ./cmd/server            # 默认监听 :8080
 
 猜方不自己算结果，收到 `judge` 才更新历史；裁判自己也把同一条 `judge` 喂给同一个状态机。于是两端的历史、回合、胜负逐字段一致，e2e 测试直接断言 `deepStrictEqual(history)`。
 
-状态机在 [`web/bulls-core.js`](../web/bulls-core.js)（纯函数、无 DOM、无 WebSocket）：
+状态机在 `game-together-web/public/games/bulls-core.js`（纯函数、无 DOM、无 WebSocket）：
 
 ```
 setup --secret×2--> setup --start--> playing --judge(hits<4)--> playing
@@ -91,19 +100,14 @@ setup --secret×2--> setup --start--> playing --judge(hits<4)--> playing
 
 ## 测试
 
-```bash
-node web/test/bulls-core.test.js     # 纯逻辑：校验 / hits / 状态机 / 快照
-node web/test/resume.test.js         # RelayClient 的 sessionStorage 刷新恢复（无需服务器）
-node web/test/bulls-e2e.test.js      # 真服务器 + 两个客户端打两局（需先起服务）
-node web/test/bulls-ui.test.js       # Chrome headless：手机 390×844 + 桌面 1440×900
-```
+后端只负责中继协议与房间生命周期，测试用 `make test` / `make test-race`（协议黄金字节、房间 actor、WS 端到端）。
 
-Makefile 里对应 `make test-js`（含内核与刷新恢复用例）、`make e2e-game`、`make ui-game`。
-
-UI 测试会检查：无页面异常、无横向溢出（`scrollWidth <= clientWidth`）、关键按钮高度 ≥44px、刷新页面后回到原房间、结算亮出双方暗号、再来一局后双方回到设暗号，并产出截图 `.tmp/bulls-mobile.png`、`.tmp/bulls-desktop.png`。
-
-Node 18 没有全局 `WebSocket`，测试用 [`web/test/ws-polyfill.js`](../web/test/ws-polyfill.js) 顶上（零依赖）；浏览器里当然用原生 `WebSocket`。
+前端实现、页面和前端测试都在 `game-together-web`；旧的 Node/Chrome 游戏测试原本随内嵌页面放在本仓库，
+现在已随静态页面一起移除，后续可在前端仓库按 Vitest 组织重新补充。
 
 ## 排错
 
-**改了 `web/` 下的文件必须重启服务。** `go:embed` 是编译期把文件烘焙进二进制，`go run` 的进程不会读你磁盘上的新文件——否则会出现「代码明明改了、页面还是旧行为」。
+- 页面打不开：确认前端 dev server 在 `:5173`，路径是 `/games/bulls.html`，不是后端的 `:8080`。
+- 一直「未连接」：检查 Vite 的 `/ws` 代理是否指向 `127.0.0.1:8080`，以及后端是否已启动。
+- 改了前端代码：Vite 会热更新；刷新页面后 `sessionStorage` 会触发自动 `RESUME`，这是预期行为。
+- 后端只提供 `/ws`、`/healthz`、`/api/quiz/*`，根路径 404 是正常的。

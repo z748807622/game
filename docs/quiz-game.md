@@ -2,6 +2,7 @@
 
 这是一个**房主裁判**的多人答题玩法：Go 后端只提供固定题库与出题接口，题目计时、答题判定、连对计分、错题作废、公布答案都在房主浏览器完成，其余玩家通过现有 WebSocket 中继接收状态。
 
+> 页面与前端逻辑在独立仓库 `game-together-web`（`/quiz`）；后端不托管静态页面，只提供 `/api/quiz/*`。
 > 与「服务端权威」不同：服务器不解析 quiz 游戏消息，只提供题库。房主离开/刷新会暂停或结束本局；房主浏览器可作弊。这是本期刻意的简化。
 
 ## 1. 开局流程
@@ -129,7 +130,7 @@ Content-Type: application/json
 
 `quiz.question` 不含 `answer/explain`；只有 `quiz.reveal` 才下发。房主只广播 `quiz.progress`（slot 状态），不广播每个人的选项。`optionsInMs` 表示距离选项出现还有多少毫秒；选项出现前答题会收到 `too_early`。
 
-## 6. 前端行为
+## 6. 前端行为（`game-together-web`）
 
 - `/quiz` 是独立舞台页，不再套营销页布局。
 - 分类确认、准备、开始、答题、公布、结算全由 `useQuizGame` + `src/features/quiz/core.ts` 驱动；纯逻辑可单测。
