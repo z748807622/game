@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"math"
 	"net"
@@ -99,7 +98,6 @@ type Server struct {
 	verifier  TokenVerifier
 	ipLimit   *ipLimiter
 	quizLimit *ipLimiter
-	static    fs.FS
 	quiz      *quiz.Service
 
 	mu     sync.Mutex
@@ -107,7 +105,7 @@ type Server struct {
 	closed bool
 }
 
-func New(cfg Config, static fs.FS) *Server {
+func New(cfg Config) *Server {
 	cfg.normalize()
 	s := &Server{
 		cfg: cfg,
@@ -124,7 +122,6 @@ func New(cfg Config, static fs.FS) *Server {
 		verifier:  DevVerifier{},
 		ipLimit:   newIPLimiter(float64(cfg.CreatePerMin)/60.0, 3),
 		quizLimit: newIPLimiter(1/cfg.QuizInterval.Seconds(), 1),
-		static:    static,
 		quiz:      quiz.NewService(quiz.NewProvider(quiz.MustLoadFixed(), cfg.QuizAI)),
 		conns:     make(map[*session.Conn]struct{}),
 	}
@@ -137,9 +134,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.HandleFunc("GET /api/quiz/categories", s.quiz.Categories)
 	mux.HandleFunc("POST /api/quiz/questions", s.handleQuizQuestions)
-	if s.static != nil {
-		mux.Handle("/", http.FileServer(http.FS(s.static)))
-	}
 	return mux
 }
 

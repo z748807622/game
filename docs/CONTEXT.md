@@ -1,4 +1,4 @@
-# 上下文摘要（2026-11-24）
+# 上下文摘要（2026-12-04）
 
 > 这份文件是项目当前状态的压缩版，用于替代此前逐轮讨论的细节。后续继续开发时先读它。
 
@@ -6,6 +6,9 @@
 
 **通用房间消息中继服务器**：Go + WebSocket，只维护「谁在哪个房间」并转发消息，**不解析业务 payload**。
 定位 ≤16 人派对/桌游/卡牌/狼人杀；游戏逻辑在客户端或房主，服务器只搬字节。
+
+**前后端彻底分离**：本仓库只有 Go 后端，提供 `/ws`、`/healthz`、`/api/quiz/*`；
+所有页面、协议 TS 客户端和游戏逻辑都在独立仓库 `game-together-web`。后端不内嵌、也不托管任何静态文件。
 
 明确接受的产品边界：
 - **无权威 → 可作弊**（不解析消息就无法校验）。涉及虚拟货币/付费则不适用。
@@ -27,60 +30,54 @@
 | 房间类型 | CREATE 尾部可选 `gameType`（≤32B 小写 slug）；保存在 Room 上，当前只记录、不改变行为；`/healthz` 按类型统计，未声明类型单列 `untyped` |
 | 会话 | READY 只在新会话下发；重连成功首帧直接是 RECONNECTED；刷新不主动离开时也用同一 sid 恢复 |
 | 刷新 | 页面把 sid+lastSeq+extra 存进 sessionStorage，下次加载自动 RESUME 回原 slot；LEAVE/被踢/4001/4002/4004/4005 清存档 |
-| 部署 | 单节点；前端可内嵌或交给 nginx（`-serve-web=false`）；反代后 `-trusted-proxies` 恢复真实 IP；RoomRegistry/Transport 留了拆分接口，暂不做 Gateway/RoomService |
+| 部署 | 单节点、纯后端；静态前端由 `game-together-web` 独立构建并部署，nginx/网关只反代 `/ws`、`/healthz`、`/api`；反代后 `-trusted-proxies` 恢复真实 IP；RoomRegistry/Transport 留了拆分接口，暂不做 Gateway/RoomService |
 | 打飞机示例 | 主机权威 + 30Hz 模拟 + 15Hz 全量快照 + 30Hz 目标点；实时局带宽/写次数远高于桌游，容量单独压测 |
 
 ## 3. 已交付
 
 ```
 cmd/server/main.go            启动、参数、信号、优雅退出
-cmd/devtool/                  跨平台构建辅助（webdist 导出前端、clean）
+cmd/devtool/                  跨平台清理辅助（bin/ dist/ .tmp/）
 internal/protocol/            二进制编解码、op/错误码、黄金向量
-internal/protocol/testdata/vectors.json   Go 与 JS 共用的字节级黄金向量
+internal/protocol/testdata/vectors.json   Go 与前端 TS 共用的字节级黄金向量
 internal/room/                房间 actor：成员、seq、环形重放、宽限期、房主
 internal/session/             连接封装：发送队列、背压、关闭语义
 internal/registry/            房间码索引、sid → (房间, slot)
 internal/server/              WS 接入、DevVerifier 鉴权、分发、限流
-web/index.html                示例菜单（移动/PC 自适应；中继 demo / 猜数字 / 打飞机入口）
-web/relay.html                中继 demo（连接/建房/加入/私聊/成员/协议帧日志）
-web/relay.js                  浏览器+Node 通用协议库（RelayClient）
-web/bulls.html / bulls.js / bulls-core.js   猜数字双人示例（移动端优先 UI + 纯状态机）
-web/plane.html / plane.js / plane-core.js / plane-net.js   打飞机 2–4 人合作示例（主机权威 + 二进制快照）
-web/config.js                 前端运行时配置（WS 地址；分离部署时改这里）
-web/test/{codec,e2e,ui}.test.js   向量对账、真进程 e2e、Chrome 真机 UI
-web/test/resume.test.js           RelayClient 的 sessionStorage 刷新恢复单测（无需服务器）
-web/test/{bulls-core,bulls-e2e,bulls-ui}.test.js  猜数字内核 / 双客户端 e2e / 手机+桌面 UI
-web/test/{plane-core,plane-net,plane-e2e,plane-ui}.test.js  打飞机内核 / 编解码 / 主机+队友 e2e / 手机+桌面 UI
-web/test/{cdp.js,ws-polyfill.js}  跨平台 CDP 辅助、Node 18 用的极简 WebSocket
-web/test/{ws-url,split-ui}.test.js WS 地址解析单测、前后端分离 UI 冒烟
-deploy/nginx.conf              nginx 样例：静态站 + /ws 反代
-docs/deploy.md                 前后端分离部署指南（拓扑、TLS、真实 IP、排错）
+internal/quiz/                固定题库、DeepSeek Provider、/api/quiz HTTP 接口
+deploy/nginx.conf             后端反向代理样例：/ws、/healthz、/api
+docs/deploy.md                分离部署指南（拓扑、TLS、真实 IP、排错）
 docs/bulls-game.md            猜数字玩法、payload 约定、seq 回显与重同步说明
 docs/plane-game.md            打飞机玩法、控制模型、字节布局、带宽与容量说明
+docs/quiz-game.md             知识抢答流程、计分、消息与 API
+docs/quiz-ai-generation.md    DeepSeek 出题 Provider、校验、兜底与限流
 docs/room-relay-design.md     设计 v1.1（架构、容量、实施计划）
 docs/protocol-v2.md           二进制线格式规范
 docs/api-reference.md         客户端接口参考
-docs/demo.png                 UI 截图
-Makefile / scripts/           构建与测试编排
+Makefile                      构建、测试、清理
 ```
+
+前端仓库 `game-together-web` 负责：React 首页与游戏菜单、知识抢答、`public/games/` 下的猜数字/打飞机、
+TypeScript 协议客户端、Vitest/构建测试。
 
 ## 4. 运行与验证
 
 ```bash
-go run ./cmd/server        # 或 make run；打开 http://localhost:8080
+go run ./cmd/server        # 或 make run；只提供 /ws、/healthz、/api/quiz/*
+curl -s http://127.0.0.1:8080/healthz
 ```
+
+前端另开终端：`cd ../game-together-web && npm run dev`，打开 <http://localhost:5173>；
+Vite 会把 `/ws`、`/healthz`、`/api` 代理到 `127.0.0.1:8080`。
 
 | 命令 | 覆盖 |
 |------|------|
-| `make test` | 协议黄金字节、房间 actor、WS 端到端 |
+| `make test` | 协议黄金字节、房间 actor、WS 端到端、quiz API |
 | `make test-race` | 同上 + race detector |
-| `make test-js` | JS 编解码对同一份 vectors.json；含猜数字 / 打飞机内核与编解码 |
-| `make e2e` | 真进程 + 两个 Node 客户端：建房/广播/定向/断线补发/踢人 |
-| `make ui` | Chrome headless 驱动真实页面，产出 .tmp/demo.png |
-| `make e2e-plane` | 真进程 + 主机/三名队友：目标点同步、快照频率、重连、RESYNC |
-| `make ui-plane` | Chrome headless：手机 + 桌面双视口，鼠标/触摸操作，产出 .tmp/plane-*.png |
-| `make ui-split` | 后端 `-serve-web=false` + 独立静态服务器 + `?ws=`，验证前后端分离 |
+| `make build` | 构建后端二进制 `bin/relay` |
+| `make clean` | 清理 `bin/`、`dist/`、`.tmp/` |
 
+前端测试在 `game-together-web`：`npm run check`（lint + 格式 + Vitest + 构建）。
 全部通过；`go vet`、`gofmt` 干净。开发时多用 `GOCACHE=$PWD/.gocache` 规避沙箱对 `~/Library/Caches` 的写入限制。
 
 ## 5. 协议速查
@@ -105,13 +102,13 @@ go run ./cmd/server        # 或 make run；打开 http://localhost:8080
 2. **可观测**：Prometheus 指标（连接数、房间数、队列水位、丢弃、重放/重同步次数）
 3. **真实鉴权**：替换 `DevVerifier` 为 HMAC/JWT 校验
 4. **产品项**：观战、房间列表、匹配可插拔
-5. **上线件**：已补 nginx 样例与部署指南（见 `docs/deploy.md`）；真实鉴权仍未做。
+5. **上线件**：后端 nginx 反向代理样例与部署指南已更新（见 `docs/deploy.md`）；真实鉴权仍未做。
 6. 远期：TCP 传输、多节点 Gateway + RoomService
 
 ## 8. 容易踩的坑
 
-- 改了 `web/` 下的资源必须重新 `go build`（`go:embed` 在编译期烘焙）
-- 二进制协议任何改动，Go 与 JS 两份实现要同时过 `vectors.json`
+- 后端不再托管静态文件：根路径 404 是预期行为，页面请从 `game-together-web` 访问
+- 改前端不需要重编 Go；改后端协议时，Go 与前端 TS 两份实现要同时过 `vectors.json`
 - 别把 payload 再包一层中继消息（隧道会破坏 seq/重放语义）
 - 实时游戏所有消息要广播给全房（含自己/离线成员），否则 seq 跳号会让客户端误重连
 - u32 tick 用无符号差值比较（可能 > 2^31）；START/重连时重置基线

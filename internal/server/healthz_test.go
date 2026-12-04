@@ -42,7 +42,7 @@ func getHealth(t *testing.T, base string) healthResponse {
 }
 
 func TestHealthzRoomTypes(t *testing.T) {
-	srv := New(Config{}, nil)
+	srv := New(Config{})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 

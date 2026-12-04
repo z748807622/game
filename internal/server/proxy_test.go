@@ -47,7 +47,7 @@ func TestClientIPTrustedProxy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse trusted proxies: %v", err)
 	}
-	srv := New(Config{TrustedProxies: trusted}, nil)
+	srv := New(Config{TrustedProxies: trusted})
 
 	cases := []struct {
 		name   string
@@ -105,8 +105,8 @@ func TestClientIPTrustedProxy(t *testing.T) {
 	}
 }
 
-func TestHandlerWithoutStatic(t *testing.T) {
-	srv := New(Config{}, nil)
+func TestHandlerRootNotFound(t *testing.T) {
+	srv := New(Config{})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
