@@ -3,6 +3,7 @@ package server
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,12 +11,14 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
 
 	"relay/internal/protocol"
+	"relay/internal/quiz"
 	"relay/internal/registry"
 	"relay/internal/room"
 	"relay/internal/session"
@@ -31,8 +34,10 @@ type Config struct {
 	PingInterval   time.Duration
 	ReadTimeout    time.Duration
 	HelloTimeout   time.Duration
-	RateLimit      int          // 每连接每秒最大入站帧数，0 表示不限
-	CreatePerMin   int          // 每 IP 每分钟建房数
+	RateLimit      int           // 每连接每秒最大入站帧数，0 表示不限
+	CreatePerMin   int           // 每 IP 每分钟建房数
+	QuizInterval   time.Duration // 每 IP 两次出题请求的最小间隔
+	QuizAI         quiz.AIConfig
 	TrustedProxies []*net.IPNet // 可信反代网段；命中才采信 X-Real-IP / X-Forwarded-For
 }
 
@@ -67,6 +72,9 @@ func (c *Config) normalize() {
 	if c.CreatePerMin <= 0 {
 		c.CreatePerMin = 10
 	}
+	if c.QuizInterval <= 0 {
+		c.QuizInterval = 20 * time.Second
+	}
 }
 
 // TokenVerifier 校验首帧携带的 token。生产环境应换成 HMAC/JWT 校验。
@@ -85,12 +93,14 @@ func (DevVerifier) Verify(token []byte) (string, error) {
 }
 
 type Server struct {
-	cfg      Config
-	reg      *registry.Registry
-	up       websocket.Upgrader
-	verifier TokenVerifier
-	ipLimit  *ipLimiter
-	static   fs.FS
+	cfg       Config
+	reg       *registry.Registry
+	up        websocket.Upgrader
+	verifier  TokenVerifier
+	ipLimit   *ipLimiter
+	quizLimit *ipLimiter
+	static    fs.FS
+	quiz      *quiz.Service
 
 	mu     sync.Mutex
 	conns  map[*session.Conn]struct{}
@@ -111,10 +121,12 @@ func New(cfg Config, static fs.FS) *Server {
 			WriteBufferSize: 4096,
 			CheckOrigin:     func(*http.Request) bool { return true },
 		},
-		verifier: DevVerifier{},
-		ipLimit:  newIPLimiter(float64(cfg.CreatePerMin)/60.0, 3),
-		static:   static,
-		conns:    make(map[*session.Conn]struct{}),
+		verifier:  DevVerifier{},
+		ipLimit:   newIPLimiter(float64(cfg.CreatePerMin)/60.0, 3),
+		quizLimit: newIPLimiter(1/cfg.QuizInterval.Seconds(), 1),
+		static:    static,
+		quiz:      quiz.NewService(quiz.NewProvider(quiz.MustLoadFixed(), cfg.QuizAI)),
+		conns:     make(map[*session.Conn]struct{}),
 	}
 	return s
 }
@@ -122,14 +134,51 @@ func New(cfg Config, static fs.FS) *Server {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", s.handleWS)
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"ok":true,"rooms":%d}`, s.reg.RoomCount())
-	})
+	mux.HandleFunc("/healthz", s.handleHealthz)
+	mux.HandleFunc("GET /api/quiz/categories", s.quiz.Categories)
+	mux.HandleFunc("POST /api/quiz/questions", s.handleQuizQuestions)
 	if s.static != nil {
 		mux.Handle("/", http.FileServer(http.FS(s.static)))
 	}
 	return mux
+}
+
+type healthResponse struct {
+	OK        bool           `json:"ok"`
+	Rooms     int            `json:"rooms"`
+	GameTypes map[string]int `json:"gameTypes"`
+	Untyped   int            `json:"untyped"`
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	st := s.reg.Stats()
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(healthResponse{
+		OK:        true,
+		Rooms:     st.Rooms,
+		GameTypes: st.GameTypes,
+		Untyped:   st.Untyped,
+	})
+}
+
+func (s *Server) handleQuizQuestions(w http.ResponseWriter, r *http.Request) {
+	if !s.quizLimit.allow(s.clientIP(r)) {
+		retryAfter := int(math.Ceil(s.cfg.QuizInterval.Seconds()))
+		if retryAfter < 1 {
+			retryAfter = 1
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error": map[string]string{
+				"code":    "RATE_LIMITED",
+				"message": fmt.Sprintf("出题请求过于频繁，%d 秒内只能调用一次", retryAfter),
+			},
+		})
+		return
+	}
+	s.quiz.Questions(w, r)
 }
 
 // Shutdown 通知所有连接服务端退出。
@@ -300,7 +349,7 @@ func (s *Server) serve(c *session.Conn, ip string) {
 				s.sendError(c, protocol.ErrRateLimited)
 				continue
 			}
-			rm, err := s.reg.Create(string(ev.Pwd))
+			rm, err := s.reg.Create(string(ev.Pwd), ev.GameType)
 			if err != nil {
 				s.sendError(c, protocol.ErrServerFull)
 				continue
@@ -312,7 +361,7 @@ func (s *Server) serve(c *session.Conn, ip string) {
 				continue
 			}
 			cur, curSlot = rm, slot
-			slog.Info("room created", "room", rm.Code, "slot", slot, "remote", ip)
+			slog.Info("room created", "room", rm.Code, "slot", slot, "game", rm.GameType, "remote", ip)
 
 		case protocol.OpJoin:
 			if cur != nil {

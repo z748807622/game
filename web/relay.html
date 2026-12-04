@@ -475,7 +475,7 @@
 
   $('btnCreate').onclick = function () {
     if (!client || !client.ws) return sys('请先连接');
-    client.create($('pwd').value, meta());
+    client.create($('pwd').value, meta(), 'relay');
   };
 
   $('btnJoin').onclick = function () {

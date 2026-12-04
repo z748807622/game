@@ -14,9 +14,10 @@ var (
 )
 
 const (
-	maxMeta  = 512
-	maxPwd   = 32
-	maxToken = 1024
+	maxMeta     = 512
+	maxPwd      = 32
+	maxToken    = 1024
+	maxGameType = 32
 )
 
 // Frame 是解析后的一帧。Body 指向原始读缓冲，生命周期由调用方保证。
@@ -252,8 +253,9 @@ func DecodeHello(f Frame) (Hello, error) {
 }
 
 type Create struct {
-	Meta []byte
-	Pwd  []byte
+	Meta     []byte
+	Pwd      []byte
+	GameType string // 可选；空 = 未声明/通用
 }
 
 func DecodeCreate(f Frame) (Create, error) {
@@ -262,13 +264,40 @@ func DecodeCreate(f Frame) (Create, error) {
 	if err := r.Err(); err != nil {
 		return Create{}, err
 	}
+	// 旧客户端没有这一段：没有剩余字节时 GameType 保持空。
+	if r.i < len(f.Body) {
+		c.GameType = string(r.Bytes8())
+	}
+	if err := r.Err(); err != nil {
+		return Create{}, err
+	}
 	if !r.done() {
 		return Create{}, ErrBody
 	}
-	if len(c.Meta) > maxMeta || len(c.Pwd) > maxPwd {
+	if len(c.Meta) > maxMeta || len(c.Pwd) > maxPwd || !validGameType(c.GameType) {
 		return Create{}, ErrBody
 	}
 	return c, nil
+}
+
+// validGameType 校验可选的游戏类型：空串合法；非空时是 1..32 字节的小写 slug。
+func validGameType(s string) bool {
+	if s == "" {
+		return true
+	}
+	if len(s) > maxGameType {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		if i == 0 || (c != '.' && c != '-' && c != '_') {
+			return false
+		}
+	}
+	return true
 }
 
 type Join struct {

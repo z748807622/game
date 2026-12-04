@@ -16,6 +16,7 @@ const encoders = {
   hello_resume: () => R.encodeHello('t', sid16, 0x1234),
   relay_c2s: () => R.encodeRelay([2, 5], R.utf8('x')),
   create: () => R.encodeCreate(R.utf8('m1'), 'pw'),
+  create_typed: () => R.encodeCreate(R.utf8('m1'), 'pw', 'bulls'),
   join: () => R.encodeJoin('K7QF', '', R.utf8('bob')),
   leave: () => R.encodeLeave(),
   lock: () => R.encodeLock(true),

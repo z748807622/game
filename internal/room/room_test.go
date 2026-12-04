@@ -79,12 +79,15 @@ func testRoom(t *testing.T, cfg Config, hooks Hooks) *Room {
 	if cfg.RingBytes == 0 {
 		cfg.RingBytes = 64 << 10
 	}
-	return New("TEST", "", cfg, hooks)
+	return New("TEST", "", "test", cfg, hooks)
 }
 
 func TestJoinBroadcastAndTargeted(t *testing.T) {
 	r := testRoom(t, Config{}, Hooks{})
 	defer r.Shutdown()
+	if r.GameType != "test" {
+		t.Fatalf("GameType = %q, want test", r.GameType)
+	}
 
 	a, b, c := &fakePeer{}, &fakePeer{}, &fakePeer{}
 	var sidA, sidB, sidC [16]byte

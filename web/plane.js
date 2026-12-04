@@ -1457,7 +1457,7 @@
 
   $('btnCreate').onclick = function () {
     ensureClient().then(function () {
-      if (!joined()) client.create($('pwd').value || '', meta());
+      if (!joined()) client.create($('pwd').value || '', meta(), 'plane');
     }).catch(function (err) {
       status('未连接', 'bad');
       toast('连接失败：' + (err && err.message ? err.message : err), 'bad');

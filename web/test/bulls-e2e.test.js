@@ -57,7 +57,7 @@ class Peer {
 
   async create() {
     const p = once(this.client, 'created');
-    this.client.create('', { name: this.name });
+    this.client.create('', { name: this.name }, 'bulls');
     const state = await p;
     this.bind(state);
     return state;

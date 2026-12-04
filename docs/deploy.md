@@ -27,7 +27,8 @@ nginx 同时托管静态页并反代 WebSocket。页面按同源规则连接 `ws
 线上实例：<https://blobfish.cn> 跑的就是拓扑 A——nginx 托管 `dist/web` 并把 `/ws` 反代到本机 Go 进程，页面全走同源 `wss://blobfish.cn/ws`，前端零配置。健康检查可直接验证：
 
 ```bash
-curl -s https://blobfish.cn/healthz   # {"ok":true,"rooms":0}
+curl -s https://blobfish.cn/healthz
+# {"ok":true,"rooms":0,"gameTypes":{},"untyped":0}
 ```
 
 ## 2. 构建产物
@@ -142,9 +143,25 @@ server {
 ### 3.3 验证
 
 ```bash
-curl -s http://127.0.0.1:8080/healthz          # {"ok":true,"rooms":0}
+curl -s http://127.0.0.1:8080/healthz
+# {"ok":true,"rooms":0,"gameTypes":{},"untyped":0}
 curl -i http://127.0.0.1:8080/                 # -serve-web=false 时 404
 curl -sI https://game.example.com/config.js     # Cache-Control: no-store
+```
+
+`/healthz` 的统计口径：
+
+| 字段 | 含义 |
+|------|------|
+| `rooms` | 当前房间总数（含宽限期内暂无在线成员的房间） |
+| `gameTypes` | 按建房时声明的 `gameType` 分组的房间数；只列非空类型，缺失即 0 |
+| `untyped` | 未声明 `gameType` 的房间数（旧客户端建房都落在这里） |
+
+三者满足 `rooms == sum(gameTypes) + untyped`。建房后可以这样确认类型被正确记录：
+
+```bash
+curl -s http://127.0.0.1:8080/healthz
+# {"ok":true,"rooms":3,"gameTypes":{"bulls":1,"plane":1,"relay":1},"untyped":0}
 ```
 
 浏览器打开 `https://game.example.com/`、`/bulls.html`、`/plane.html`：

@@ -91,7 +91,16 @@ u16  metaLen ≤ 512
 byte meta[metaLen]    ← 不透明（昵称/头像/等级），服务端原样存、原样回传
 u8   pwdLen ≤ 32
 byte pwd[pwdLen]
+u8   gameTypeLen ≤ 32   ← 可选；旧客户端没有这一段
+byte gameType[gameTypeLen]
 ```
+
+`gameType` 是房间的游戏类型，服务端解析后保存在房间上供后续按类型处理；当前只记录、不改变转发行为。
+
+- 非空时必须匹配 `^[a-z0-9][a-z0-9._-]{0,31}$`（小写字母/数字开头，允许 `.`、`-`、`_`，最多 32 字节）。
+- 空串或整段缺失都表示「未声明/通用」，服务端照常建房。
+- 非法、超长、截断或尾部多余字节：回 `BAD_FRAME`，连接保留。
+- 只在 `CREATE` 发送；`JOIN` 与重连不需要再发，类型跟着房间走。
 
 ### CREATED 0x82 / JOINED 0x83 / RECONNECTED 0x84（同一结构，0x84 末尾多 2 字节）
 
@@ -259,3 +268,4 @@ B: HELLO{RESUME, sid, lastSeq:2} ─▶ RECONNECTED{slot:2, seq:5, missed:3}（�
 - `rsv` 位用于将来不兼容扩展；不认识就断开，绝不猜测
 - 协议版本升级走 `HELLO.proto` 协商，服务端可同时支持 1 和 2 一段时间
 - 新增 op 是安全变更：旧客户端忽略未知 op 即可
+- 新增 body 字段只能追加在尾部并带长度前缀；解码端把缺失视为默认值。旧服务端不认识新尾部会回 `BAD_FRAME`，所以**先发布服务端、再发布客户端**；`CREATE.gameType` 就是按这个规则加的

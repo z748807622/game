@@ -211,3 +211,29 @@ func TestRejectHelloWithoutToken(t *testing.T) {
 		}
 	}
 }
+
+// TestCreateStoresGameType 验证 CREATE 尾部的 gameType 一路存到房间上。
+func TestCreateStoresGameType(t *testing.T) {
+	srv := New(Config{}, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	a := dial(t, ts.URL)
+	a.hello("alice")
+
+	w := protocol.NewWriter(protocol.OpCreate)
+	w.Len16([]byte("alice"))
+	w.Len8(nil)
+	w.Len8([]byte("bulls"))
+	a.send(w.Frame())
+
+	created := a.waitOp(protocol.OpCreated)
+	code, _, _, _, _ := decodeState(t, created)
+	rm, ok := srv.reg.Get(code)
+	if !ok {
+		t.Fatalf("room %q not found in registry", code)
+	}
+	if rm.GameType != "bulls" {
+		t.Fatalf("GameType = %q, want bulls", rm.GameType)
+	}
+}

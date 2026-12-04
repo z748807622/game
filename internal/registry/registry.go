@@ -40,8 +40,8 @@ func New(maxRooms int, cfg room.Config) *Registry {
 	}
 }
 
-// Create 生成一个 4 位房间码并启动房间 actor。
-func (r *Registry) Create(password string) (*room.Room, error) {
+// Create 生成一个 4 位房间码并启动房间 actor。gameType 原样保存在 Room 上。
+func (r *Registry) Create(password, gameType string) (*room.Room, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if len(r.rooms) >= r.maxRooms {
@@ -52,7 +52,7 @@ func (r *Registry) Create(password string) (*room.Room, error) {
 		if _, exists := r.rooms[code]; exists {
 			continue
 		}
-		rm := room.New(code, password, r.cfg, r.hooks())
+		rm := room.New(code, password, gameType, r.cfg, r.hooks())
 		r.rooms[code] = rm
 		return rm, nil
 	}
@@ -77,6 +77,29 @@ func (r *Registry) RoomCount() int {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return len(r.rooms)
+}
+
+// Stats 是房间统计快照。GameTypes 只统计非空游戏类型；Untyped 是未声明类型的房间数。
+type Stats struct {
+	Rooms     int
+	GameTypes map[string]int
+	Untyped   int
+}
+
+// Stats 按当前房间表统计总数与各游戏类型的房间数。
+// 按需遍历，房间量级（≤ maxRooms）下开销可忽略；GameType 创建后不变，读取不需要房间锁。
+func (r *Registry) Stats() Stats {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	st := Stats{Rooms: len(r.rooms), GameTypes: make(map[string]int)}
+	for _, rm := range r.rooms {
+		if rm.GameType == "" {
+			st.Untyped++
+			continue
+		}
+		st.GameTypes[rm.GameType]++
+	}
+	return st
 }
 
 func (r *Registry) hooks() room.Hooks {

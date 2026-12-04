@@ -65,7 +65,7 @@ class Host {
 
   async create() {
     const p = once(this.client, 'created');
-    this.client.create('', { name: this.name });
+    this.client.create('', { name: this.name }, 'plane');
     await p;
   }
 

@@ -2,6 +2,8 @@
 
 面向实现客户端的人。字节级布局见 [协议 v2](protocol-v2.md)，本文只讲「发什么、收什么、什么时候发」。
 
+> 知识抢答使用房主权威的 payload 约定与两个题库 HTTP 接口，见 [知识抢答](quiz-game.md)；中继帧格式不变。
+
 - 接入地址：`wss://<host>/ws`（本地 `ws://localhost:8080/ws`）
 - 传输：WebSocket **binary frame**，一帧一条消息，单帧 ≤ 64KB
 - 所有多字节整数：**小端序**
@@ -36,7 +38,7 @@ S→C  RECONNECTED{code, slot, host, seq, members, missed}
 | op | 名称 | 字段 | 说明 |
 |----|------|------|------|
 | 0x01 | HELLO | `proto u8, flags u8, token len16, [sid len8, lastSeq u32]` | 必须首帧；`flags bit0=RESUME` |
-| 0x02 | CREATE | `meta len16, pwd len8` | 建房，创建者为房主（slot=1） |
+| 0x02 | CREATE | `meta len16, pwd len8, [gameType len8]` | 建房，创建者为房主（slot=1）；`gameType` 可选 |
 | 0x03 | JOIN | `code len8, pwd len8, meta len16` | 只加入**已存在**房间 |
 | 0x04 | LEAVE | 空 | 离开房间，连接保留，可再 join |
 | 0x05 | RELAY | `targetCount u8, targets u16[], payload...` | `targetCount=0` 表示除自己外所有人 |
@@ -45,6 +47,8 @@ S→C  RECONNECTED{code, slot, host, seq, members, missed}
 | 0x08 | PING | `ts u64` | 客户端主动探活，服务端回 PONG |
 
 `meta` 是不透明字节（建议 UTF-8 JSON：`{"name":"阿伟"}`），服务端原样存、原样广播给同房玩家。
+
+`gameType` 是可选的房间游戏类型（小写 slug，≤32B，例如 `bulls`、`plane`）；服务端只保存、当前不改变任何行为。为空/不传表示未声明类型。不要把它当权限依据。
 
 ### 服务端 → 客户端
 
@@ -73,6 +77,7 @@ S→C  RECONNECTED{code, slot, host, seq, members, missed}
 ## 3. 房间语义
 
 - **创建**：`CREATE` → 服务端生成 4 位房间码（字母表 `A-Z` 去掉 `I/O` 加 `2-9`），`CREATED` 里带回。
+- **房间类型**：建房时可在 `CREATE` 尾部带 `gameType`，服务端保存在房间上供后续按类型处理；当前只记录，不校验白名单，也不影响转发。为空表示未声明/通用。
 - **加入**：`JOIN{code}`。码不存在 → `ROOM_NOT_FOUND`，**不会顺手建房**（防止错码建出幽灵房）。
 - **密码**：建房时设置，加入时校验；服务端只在内存比较，不落盘。
 - **锁定**：房主 `LOCK{1}` 后新加入返回 `ROOM_LOCKED`；`LOCK{0}` 解锁。
@@ -125,7 +130,7 @@ c.on('relay',   (msg)  => console.log(msg.from, msg.seq, msg.payload));
 c.on('serverError', (e) => console.error(e.name, e.msg));
 
 await c.connect();                 // 新会话：等 READY；重连：等 RECONNECTED
-c.create('', { name: '阿伟' });    // 建房（密码, meta）
+c.create('', { name: '阿伟' }, 'bulls'); // 建房（密码, meta, 游戏类型）
 c.join('K7QF', '', { name: '阿伟' });
 c.relay({ t: 'chat', text: 'hi' });        // 广播
 c.relay({ t: 'deal', cards: [3, 7] }, [2]); // 定向
@@ -186,6 +191,7 @@ c.close();
 | 单帧 | 64KB |
 | meta | ≤ 512B |
 | 密码 | ≤ 32B |
+| 游戏类型 | ≤ 32B，小写 slug（`^[a-z0-9][a-z0-9._-]*$`） |
 | token | ≤ 1024B |
 | 心跳 | 服务端 20s 一次，60s 无入站断开 |
 | 宽限期 | 60s |
@@ -204,7 +210,7 @@ c.close();
 4. 服务端不设 CORS：demo 与 `/ws` 同源；如果客户端独立部署，浏览器 WS 不受 CORS 限制，但 HTTP 资源需要自己处理。
 5. 前端 WS 地址解析顺序：`RelayClient({url})` > 页面 `?ws=` > `web/config.js` 的 `RELAY_CONFIG.wsUrl` > 同源 `/ws`。默认同源，只有在前后端分域时才需要改 `config.js`。
 6. 后端在反代之后时，要加 `-trusted-proxies <反代网段>` 才会从 `X-Real-IP`/`X-Forwarded-For` 取真实客户端 IP；否则按 IP 的建房限流会退化成共用反代 IP。
-7. 前后端分离时用 `-serve-web=false` 关闭内置页面，只保留 `/ws` 与 `/healthz`；完整步骤见 [部署指南](deploy.md)。
+7. 前后端分离时用 `-serve-web=false` 关闭内置页面，只保留 `/ws` 与 `/healthz`；完整步骤见 [部署指南](deploy.md)。`/healthz` 返回 `{"ok":true,"rooms":N,"gameTypes":{"bulls":2,...},"untyped":N}`，其中 `rooms` 是总数、`gameTypes` 按游戏类型分组、`untyped` 是未声明类型的房间数。
 
 ## 10. 版本兼容
 
